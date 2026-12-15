@@ -69,21 +69,23 @@ def emit_usage(sid, usage):
          quality="reported" if measured else "invalid", values=values)
 
 
-async def execute(agent, prompt, sid, channel, allowed, *, timeout=120, description=None, run_id=None):
+async def execute(agent, prompt, sid, channel, allowed, *, timeout=120, description=None, run_id=None, record=None):
     from pydantic_ai.usage import RunUsage
 
     usage = RunUsage()
     try:
         async with asyncio.timeout(timeout):
-            result = await complete(agent, prompt, channel, allowed, usage, description, run_id)
+            result = await complete(agent, prompt, channel, allowed, usage, description, run_id, record)
     finally:
         if usage.requests or usage.unmeasured_requests or usage.total_tokens:
             emit_usage(sid, usage)
     if result is not None:
         emit("result", session_id=sid, result=result)
+    elif record:
+        record.event("agent.waiting_input")
 
 
-async def complete(agent, prompt, channel, allowed, usage, description, run_id):
+async def complete(agent, prompt, channel, allowed, usage, description, run_id, record=None):
     from hashlib import sha256
 
     from pydantic_ai.messages import ToolCallPart, ToolReturnPart
@@ -120,6 +122,8 @@ async def complete(agent, prompt, channel, allowed, usage, description, run_id):
                 raise EvidenceError("unverified tool result")
     else:
         evidence.append("output:sha256:" + sha256(answer.encode()).hexdigest())
+    if record:
+        record.event("agent.first_output")
     emit("output", text=answer)
     return dict(summary=answer, evidence=evidence)
 
@@ -130,21 +134,23 @@ async def main():
     from uuid import uuid4
 
     from dios_sdk.tools import ToolChannelClient
-    from opentelemetry import trace
 
     from .runtime import configuration, make_agent
+    from .tracing import identifiers, operation
 
     sid = str(uuid4())
     emit("session", session_id=sid)
     try:
-        prompt = read_prompt(os.environ.get("DIOS_WORK_INPUT", ""))
-    except ValueError:
-        emit("error", code="RESULT_FORMAT_INVALID")
-        return 1
-    try:
         deadline = asyncio.get_running_loop().time() + 120
-        with trace.get_tracer(__name__).start_as_current_span("agent.task", record_exception=False) as span:
-            span.set_attribute("agent.session_id", sid)
+        ids = identifiers(session_id=sid, run_id=os.environ.get("DIOS_RUN_ID"),
+                          attempt_id=os.environ.get("DIOS_ATTEMPT_ID"))
+        with operation("agent.task", attributes=ids) as record:
+            try:
+                prompt = read_prompt(os.environ.get("DIOS_WORK_INPUT", ""))
+            except ValueError:
+                record.failed()
+                emit("error", code="RESULT_FORMAT_INVALID")
+                return 1
             config, key = configuration()
             channel = transport = description = None
             socket = os.environ.get("DIOS_TOOL_SOCKET")
@@ -165,7 +171,7 @@ async def main():
             agent = make_agent(config, key, transport)
             await execute(agent, prompt, sid, channel, config.tools,
                           timeout=deadline - asyncio.get_running_loop().time(), description=description,
-                          run_id=os.environ["DIOS_RUN_ID"] if description is not None else None)
+                          run_id=os.environ["DIOS_RUN_ID"] if description is not None else None, record=record)
         return 0
     except Exception as exc:
         emit("error", code=failure_code(exc))

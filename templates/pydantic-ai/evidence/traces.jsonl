@@ -1,0 +1,10 @@
+{"provider": "openai", "mode": "ok", "spans": ["agent.model", "agent.approval_wait", "agent.tool", "agent.model", "agent.task"], "events": ["agent.first_output"]}
+{"provider": "openai", "mode": "ok", "spans": ["agent.model", "agent.tool", "agent.model", "agent.service"], "events": ["agent.first_output"]}
+{"provider": "openai", "mode": "failed", "spans": ["agent.model", "agent.service"], "events": ["agent.failed"]}
+{"provider": "openai", "mode": "denied", "spans": ["agent.model", "agent.tool", "agent.service"], "events": ["agent.failed"]}
+{"provider": "openai", "mode": "cancelled", "spans": ["agent.model", "agent.service"], "events": ["agent.first_output", "agent.cancelled"]}
+{"provider": "anthropic", "mode": "ok", "spans": ["agent.model", "agent.approval_wait", "agent.tool", "agent.model", "agent.task"], "events": ["agent.first_output"]}
+{"provider": "anthropic", "mode": "ok", "spans": ["agent.model", "agent.tool", "agent.model", "agent.service"], "events": ["agent.first_output"]}
+{"provider": "anthropic", "mode": "failed", "spans": ["agent.model", "agent.service"], "events": ["agent.failed"]}
+{"provider": "anthropic", "mode": "denied", "spans": ["agent.model", "agent.tool", "agent.service"], "events": ["agent.failed"]}
+{"provider": "anthropic", "mode": "cancelled", "spans": ["agent.model", "agent.service"], "events": ["agent.first_output", "agent.cancelled"]}

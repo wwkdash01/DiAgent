@@ -111,4 +111,59 @@ Worker 在 `describe` 声明 `input_observe: true` 时，对与问题同批的�
 
 非法请求在开流前返回 HTTP 400 和 `{"error":"invalid_request"}`。正常流从 `RUN_STARTED` 到 `RUN_FINISHED`，包含文本增量及适用的工具事件。流内异常以脱敏的 `RUN_ERROR` 结束。客户端断开当前连接会中断该流，不提供独立停止接口。退出后已经完成的外部操作不会自动回滚。
 
-Task 与 Service 各有 120 秒执行预算。Service 从接收请求体开始计时，读入超时返回 HTTP 408。流内超时按流内异常结束。每轮模型请求上限为 8 次，工具调用上限为 16 次。两个入口分别创建 OpenTelemetry span，记录 session ID 或 run ID，未配置导出器。
+Task 与 Service 各有 120 秒执行预算。Service 从接收请求体开始计时，读入超时返回 HTTP 408。流内超时按流内异常结束。每轮模型请求上限为 8 次，工具调用上限为 16 次。
+
+## OpenTelemetry 追踪
+
+默认镜像只安装已锁定的 OpenTelemetry API，不安装 SDK，不连接 Collector。未配置时两个入口照常执行。追踪不增加 Task 帧、SSE 事件或业务请求。部署方应限制单条记录的读取权限，禁止将请求、会话或线程 ID 用作聚合指标标签。
+
+- `agent.task` 在 Worker 提供标识时记录 `dios.run_id`、`dios.attempt_id` 和本次 `dios.session_id`。首段事件位于输出帧前。已登记求助且未输出结果的尝试记录 `agent.waiting_input`。
+- `agent.service` 从受控入口的单个有效 W3C v00 `traceparent` 建立父子关系，忽略传入的 `baggage` 和 `tracestate`。缺失、重复或无效时独立开始。部署方必须在入口隔离外部请求头，仅由受信平台生成父标识。请求中的 `runId`、`threadId` 可能承载用户内容，Service 不把它们写入追踪，仅按父上下文关联。首段指第一条非空文本增量。开流前的请求拒绝由平台观测。
+- `agent.model` 记录提供方类型，`agent.tool` 仅区分 Worker、MCP 和技能。可见待审批状态时，`agent.approval_wait` 记录下一次查询前的等待区间，排除可能派发工具的调用耗时。旧版 MCP 子进程只能看到整体工具耗时。镜像无法判断平台实际审批时间或脱离连接后的工具完成时间。
+- `agent.first_output`、`agent.cancelled`、`agent.failed` 为追踪事件。失败设置 ERROR 状态。模板不记录正文、工具参数、模型名、令牌、异常描述或堆栈。Task 标识限于受信 Worker 提供的平台格式，不应承载业务内容。
+
+### 由部署方启用
+
+必须在运行入口的同一个 Python 进程中配置 Provider。宿主机的 Python 安装不会自动进入容器，单独设置 OTEL 环境变量也不会为默认镜像安装 SDK。模板自身不会更改全局 Provider。复用已有 Provider 的应用应自行限制导出范围，MCP 等依赖的原生追踪可能包含异常详情。
+
+以下程序适用于专用进程。由部署方在派生环境内预装相容且经过审核的标准 SDK 和 OTLP HTTP 导出器，提供受控的 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`，将程序置于入口可导入 `dual_agent` 的路径，传入原有的 `task` 或 `service` 参数。仅在尚未注册 Provider 的独立进程中使用此包装器。没有端点或初始化失败时继续执行，导出由后台线程处理。短任务退出前向 SDK 请求 500 毫秒的刷新预算。慢速或不可达的 Collector 可能导致记录丢失，具体退出时间取决于导出器。不要把追踪写入 Task 标准输出。
+
+```python
+import os
+from contextlib import suppress
+
+from dual_agent.__main__ import main
+
+sdk = None
+if os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
+    with suppress(Exception):
+        from opentelemetry import trace
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
+        from dual_agent.tracing import AgentProvider
+
+        sdk = TracerProvider(shutdown_on_exit=False)
+        sdk.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(timeout=1)))
+        trace.set_tracer_provider(AgentProvider(sdk))
+try:
+    raise SystemExit(main())
+finally:
+    if sdk is not None:
+        with suppress(Exception):
+            sdk.force_flush(timeout_millis=500)
+```
+
+### 追踪禁网复验
+
+[测试依赖](tests/trace-requirements.txt)只供验证，使用镜像已有的 API 与 typing_extensions。预先将哈希匹配的两个 wheel 放入 `TRACE_WHEELS` 指向的目录。沿用本地验收生成的 `image`，从模板目录运行以下命令。标准 SDK 使用内存导出器，容器仅访问自身回环与 Unix 套接字。
+
+```bash
+overlay=$(mktemp -d)
+chmod 755 "$overlay"
+python3 -m pip install --no-index --find-links "$TRACE_WHEELS" --require-hashes \
+  --no-deps --target "$overlay" -r tests/trace-requirements.txt
+docker run --rm --network none --read-only --tmpfs /tmp \
+  -v "$PWD/tests:/app/tests:ro" -v "$overlay:/otel:ro" \
+  -e PYTHONPATH=/otel:/app "$image" python tests/trace_probe.py
+```

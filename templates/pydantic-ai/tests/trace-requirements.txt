@@ -1,0 +1,3 @@
+# Optional test overlay only. The image pins opentelemetry-api and typing_extensions.
+opentelemetry-sdk==1.46.1 --hash=sha256:39a60b871ead2d8679c355e1e03c03ad95a4815c36b7f6d62c9d7bcc2a72a80b
+opentelemetry-semantic-conventions==0.67b1 --hash=sha256:d791e8a68949c606b1e47c0eaadca2ea7e100923852e7cd0d2957f5c6b46b19c

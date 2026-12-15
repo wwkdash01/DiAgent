@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+from contextlib import aclosing
 
 from ag_ui.core import EventType, RunAgentInput
 
@@ -67,9 +68,7 @@ def read_request(raw: bytes) -> RunAgentInput:
     return request
 
 
-async def stream(adapter, *, timeout=120, toolsets=()):
-    from contextlib import aclosing
-
+async def stream(adapter, *, timeout=120, toolsets=(), record=None):
     from ag_ui.core import RunErrorEvent
     from ag_ui.encoder import EventEncoder
     from pydantic_ai.usage import UsageLimits
@@ -78,6 +77,7 @@ async def stream(adapter, *, timeout=120, toolsets=()):
     limits = UsageLimits(request_limit=8, tool_calls_limit=16)
     deadline = asyncio.get_running_loop().time() + timeout
     finished = None
+    first = True
     try:
         async with aclosing(adapter.run_stream(usage_limits=limits, toolsets=toolsets)) as events:
             while True:
@@ -88,22 +88,34 @@ async def stream(adapter, *, timeout=120, toolsets=()):
                 if event.type == EventType.RUN_FINISHED:
                     finished = event
                     break
+                if first and event.type == EventType.TEXT_MESSAGE_CONTENT and event.delta:
+                    first = False
+                    if record:
+                        record.event("agent.first_output")
                 if event.type in WIRE_EVENTS:
                     yield encoder.encode(event)
     except Exception:
         # SDK exceptions can contain provider payloads. Never copy them into SSE.
         finished = None
+    if finished is None and record:
+        record.failed()
     yield encoder.encode(finished or RunErrorEvent(message="execution_failed"))
 
 
 def app():
-    from opentelemetry import trace
     from pydantic_ai.ui.ag_ui import AGUIAdapter
     from starlette.applications import Starlette
     from starlette.responses import JSONResponse, StreamingResponse
     from starlette.routing import Route
 
     from .runtime import configuration, make_agent, selected_tools, service_transport
+    from .tracing import operation, parent_context
+
+    class TurnResponse(StreamingResponse):
+        async def stream_response(self, send):
+            # Close a suspended generator in its own task even if ASGI send fails.
+            async with aclosing(self.body_iterator):
+                await super().stream_response(send)
 
     config, key = configuration(service=True)
     gateway = config.service_gateway()
@@ -134,14 +146,16 @@ def app():
         except (ValueError, KeyError, TypeError, RecursionError):
             return JSONResponse({"error": "invalid_request"}, status_code=400)
 
-        async def turn():
-            with trace.get_tracer(__name__).start_as_current_span("agent.service") as span:
-                span.set_attribute("agent.run_id", data.run_id)
-                remaining = deadline - asyncio.get_running_loop().time()
-                async for chunk in stream(adapter, timeout=remaining, toolsets=toolsets):
-                    yield chunk
+        parent = parent_context(request.headers.getlist("traceparent"))
 
-        return StreamingResponse(turn(), media_type="text/event-stream",
-                                 headers={"Cache-Control": "no-store"})
+        async def turn():
+            with operation("agent.service", context=parent) as record:
+                remaining = deadline - asyncio.get_running_loop().time()
+                async with aclosing(stream(adapter, timeout=remaining, toolsets=toolsets, record=record)) as chunks:
+                    async for chunk in chunks:
+                        yield chunk
+
+        return TurnResponse(turn(), media_type="text/event-stream",
+                            headers={"Cache-Control": "no-store"})
 
     return Starlette(routes=[Route("/health", health), Route("/v1/runs", runs, methods=["POST"])])

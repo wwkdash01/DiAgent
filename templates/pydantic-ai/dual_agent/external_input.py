@@ -1,4 +1,5 @@
 """Translate Worker-owned input snapshots into provider-neutral Pydantic AI messages."""
+from contextlib import nullcontext
 from typing import Annotated, Any, Literal
 
 from dios_sdk import WorkloadError, digest, encoded
@@ -6,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai.messages import (
     ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart,
 )
+
+from .tracing import operation
 
 ASK = "ask_user"
 Identifier = Annotated[str, Field(min_length=1, max_length=160)]
@@ -185,12 +188,16 @@ async def submit(channel, call, asking, *, observe=False):
             state in {"prepared", "awaiting_approval"} and item.get("expired")
         ):
             raise ValueError("unresolved tool invocation")
+        # Time only waits with known pending approval. The next advance could
+        # already execute the tool and must not inflate approval time.
         if asking and observe and state in {"prepared", "awaiting_approval"}:
             item = await observe_advance(channel, identifier)
             if item["state"] in {"prepared", "awaiting_approval"}:
-                await asyncio.sleep(.2)
+                with operation("agent.approval_wait") if item["state"] == "awaiting_approval" else nullcontext():
+                    await asyncio.sleep(.2)
         else:
-            await asyncio.sleep(.5)
+            with operation("agent.approval_wait") if state == "awaiting_approval" else nullcontext():
+                await asyncio.sleep(.5)
             item = await channel.request("advance", {"invocation_id": identifier})
 
 
@@ -260,7 +267,8 @@ async def run_task(agent, prompt, channel, allowed, description, run_id, usage, 
 
         async def limited_submit(call):
             async with slots:
-                return await submit(channel, call, ask is not None, observe=observe)
+                with operation("agent.tool", attributes={"agent.tool.kind": "worker"}):
+                    return await submit(channel, call, ask is not None, observe=observe)
 
         async with asyncio.TaskGroup() as group:
             pending = [group.create_task(limited_submit(c))

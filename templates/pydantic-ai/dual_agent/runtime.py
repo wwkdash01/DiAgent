@@ -117,6 +117,7 @@ def selected_tools(config: Config, transport):
 
 def make_agent(config: Config, key: str, transport=None):
     from pydantic_ai import Agent, Tool
+    from .tracing import capability
 
     options = dict(base_url=str(config.base_url), api_key=key)
     if config.provider == "openai":
@@ -134,4 +135,4 @@ def make_agent(config: Config, key: str, transport=None):
     if catalog:
         instructions += "\nUse load_skill when relevant:\n" + catalog
     return Agent(model, instructions=instructions, tools=[Tool(load, ui_visibility="private")] if catalog else [],
-                 toolsets=toolsets, retries=0)
+                 toolsets=toolsets, retries=0, capabilities=[capability(config.provider)])
