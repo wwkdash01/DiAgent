@@ -4,6 +4,11 @@
 
 v0.1 的交付目标是用 TypeScript + DSH 完整替代现有 DiAgent。一次性任务和在线服务统一使用 DSH，旧镜像仅用于切换验证与回滚。
 
+## 镜像构建与测试基线
+
+- [x] 2026-12-15 [镜像构建与测试基线](2026-12-diagent-build-baseline.md)已归档。DiOS 锁定版 `5e22fb3` 与候选版 `cb7c894` 共五个 linux/arm64 镜像构建成功。候选版 Linux 全量测试 988 通过、1 跳过，macOS 初测 939 通过、31 失败、19 跳过。
+- [x] macOS 与 Node 26 短路径复查，模型 socket 路径由 116 缩至 103 字节。Task API 恢复测试 112 项通过，全量 970 通过、0 失败、19 跳过，覆盖此前失败的 31 项。
+
 ## DSH 集成分支验收
 
 - [x] PR [#12](https://github.com/HQIT/DiAgent/pull/12) 合入 `integration/dsh-runtime`，合并提交 `3f3523f`；分支从 `master` 的 `5e22fb3` 创建，保留 74 个提交历史。
