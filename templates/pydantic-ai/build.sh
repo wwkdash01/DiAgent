@@ -3,7 +3,7 @@
 set -euo pipefail
 repo=$(cd "${1:?Pass the DiOS repository path}" && pwd)
 cd "$(dirname "$0")"
-revision=ec93881b8f556b5124d97acbcb02df5dac65380e
+revision=cc08e8cad108c07159425a26ba763c148525c04c
 stage=$(mktemp -d "${TMPDIR:-/tmp}/dual.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 git -C "$repo" archive "$revision:sdk/python" | tar -xf - -C "$stage"

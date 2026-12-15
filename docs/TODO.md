@@ -6,6 +6,10 @@ v0.1 的交付目标是用 TypeScript + DSH 完整替代现有 DiAgent。一次�
 
 ## Pydantic AI 双入口样例
 
+- [x] 外部输入代码与高层设计已独立复核。九项调用的连接预算、在途观察、去重及快照边界均补验，Linux amd64 完成真实 Worker 两次容器接续。详见[复核与联合结果](../templates/pydantic-ai/evidence/README.md#复核与联合结果)。
+
+- [x] [Worker 可选外部输入](../templates/pydantic-ai/evidence/README.md#task-外部输入)完成镜像隔离复验。SDK 0.1.24，44 项单测、六项进程验收与旧入口烟测通过。代码初审的重复提交、登记前预检、延迟调用预算、证据与审批分类问题已修复并复验，架构初审发现的在途等待问题已补入可选只读查询，覆盖连接关闭、状态失败及旧 Worker 兼容。八连接上限下的九次调用与一次求助复验通过，每轮最多两个并发提交。
+
 - [x] 代码与 HLD 独立复核均无阻断项。同一镜像复测通过，307 目标 POST 到达 0 次，两名并发调用者的模型与前台只收到各自结果，三类错误详情及临时授权未进入 SSE。HLD 提出的平台目录上限问题已交给平台侧核对。
 
 - [x] Service 按轮装配平台工具授权，使用独立的 MCP 客户端和工具目录。Service 工具目录最多 64 项，Task 维持 16 项。Linux/arm64 容器单测 24 项通过，双 Provider 隔离烟测覆盖 23 项工具目录、同时调用、单轮取消、权限拒绝、调用后断路及 Task 回归。见[授权验收记录](../templates/pydantic-ai/evidence/README.md#service-逐轮授权)。

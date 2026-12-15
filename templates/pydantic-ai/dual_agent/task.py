@@ -39,6 +39,10 @@ class EvidenceError(ValueError):
 def failure_code(exc: Exception) -> str:
     from pydantic_ai import exceptions as errors
 
+    if isinstance(exc, ExceptionGroup):
+        for code in ("TOOL_APPROVAL_DENIED", "EVIDENCE_INSUFFICIENT"):
+            if exc.subgroup(lambda e: isinstance(e, WorkloadError) and e.code == code):
+                return code
     if isinstance(exc, EvidenceError):
         return "EVIDENCE_INSUFFICIENT"
     if isinstance(exc, WorkloadError) and exc.code in {"TOOL_APPROVAL_DENIED", "EVIDENCE_INSUFFICIENT"}:
@@ -65,32 +69,41 @@ def emit_usage(sid, usage):
          quality="reported" if measured else "invalid", values=values)
 
 
-async def execute(agent, prompt, sid, channel, allowed, *, timeout=120):
+async def execute(agent, prompt, sid, channel, allowed, *, timeout=120, description=None, run_id=None):
     from pydantic_ai.usage import RunUsage
 
     usage = RunUsage()
     try:
         async with asyncio.timeout(timeout):
-            result = await complete(agent, prompt, channel, allowed, usage)
+            result = await complete(agent, prompt, channel, allowed, usage, description, run_id)
     finally:
         if usage.requests or usage.unmeasured_requests or usage.total_tokens:
             emit_usage(sid, usage)
-    emit("result", session_id=sid, result=result)
+    if result is not None:
+        emit("result", session_id=sid, result=result)
 
 
-async def complete(agent, prompt, channel, allowed, usage):
+async def complete(agent, prompt, channel, allowed, usage, description, run_id):
     from hashlib import sha256
 
     from pydantic_ai.messages import ToolCallPart, ToolReturnPart
     from pydantic_ai.usage import UsageLimits
 
+    limits = UsageLimits(request_limit=8, tool_calls_limit=16)
     async with agent:
-        result = await agent.run(prompt, usage=usage, usage_limits=UsageLimits(request_limit=8, tool_calls_limit=16))
+        if description is None:
+            result = await agent.run(prompt, usage=usage, usage_limits=limits)
+        else:
+            from .external_input import ASK, run_task
+            allowed = set(allowed) - {ASK}
+            result = await run_task(agent, prompt, channel, allowed, description, run_id, usage, limits)
+            if result is None:
+                return None
     answer = result.output.strip()
     if not answer:
         raise EvidenceError("empty answer")
     calls, evidence = [], []
-    for message in result.new_messages():
+    for message in result.all_messages():
         for part in message.parts:
             if isinstance(part, ToolCallPart) and part.tool_name in allowed:
                 calls.append(dict(tool=part.tool_name, arguments=part.args_as_dict()))
@@ -100,9 +113,11 @@ async def complete(agent, prompt, channel, allowed, usage):
     if calls:
         if len(evidence) != len(calls):
             raise EvidenceError("missing tool result")
-        receipt = await channel.request("verify_required", {"requirements": calls})
-        if receipt.get("verified") is not True or receipt.get("required_tool_count") != len(calls):
-            raise EvidenceError("unverified tool result")
+        for start in range(0, len(calls), 16):
+            batch = calls[start:start + 16]
+            receipt = await channel.request("verify_required", {"requirements": batch})
+            if receipt.get("verified") is not True or receipt.get("required_tool_count") != len(batch):
+                raise EvidenceError("unverified tool result")
     else:
         evidence.append("output:sha256:" + sha256(answer.encode()).hexdigest())
     emit("output", text=answer)
@@ -131,19 +146,26 @@ async def main():
         with trace.get_tracer(__name__).start_as_current_span("agent.task", record_exception=False) as span:
             span.set_attribute("agent.session_id", sid)
             config, key = configuration()
-            channel = transport = None
-            if config.tools:
-                from pydantic_ai.mcp import StdioTransport
-                socket = os.environ["DIOS_TOOL_SOCKET"]
+            channel = transport = description = None
+            socket = os.environ.get("DIOS_TOOL_SOCKET")
+            if socket:
                 channel = ToolChannelClient(socket)
                 async with asyncio.timeout_at(deadline):
                     await channel.ready(sid)
+                    directory = await channel.request("describe", {})
+                if directory.get("external_input") == "1.0":
+                    description = directory
+            if config.tools and description is None:
+                from pydantic_ai.mcp import StdioTransport
+                if not socket:
+                    raise ValueError("missing Worker tool channel")
                 transport = StdioTransport(sys.executable, [
                     "-m", "dios_sdk.mcp", "--socket", socket, "--instance", sid
                 ], keep_alive=False)
             agent = make_agent(config, key, transport)
             await execute(agent, prompt, sid, channel, config.tools,
-                          timeout=deadline - asyncio.get_running_loop().time())
+                          timeout=deadline - asyncio.get_running_loop().time(), description=description,
+                          run_id=os.environ["DIOS_RUN_ID"] if description is not None else None)
         return 0
     except Exception as exc:
         emit("error", code=failure_code(exc))

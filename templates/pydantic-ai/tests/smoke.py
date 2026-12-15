@@ -107,7 +107,7 @@ def smoke(image, root, stack):
     assert not any(r.get("redirect_arrived") for r in records)
     assert "gateway-private-detail" not in str(records)
     methods = [r["method"] for r in records if "method" in r]
-    assert methods == ["ready", "describe", "request", "advance", "verify_required"] * 2
+    assert methods == ["ready", "describe", "describe", "request", "advance", "verify_required"] * 2
     for turn in grants:
         rpc = [e["rpc"] for e in records if e.get("turn") == turn]
         mode = turn.split(":")[1]

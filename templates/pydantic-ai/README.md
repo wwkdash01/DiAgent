@@ -4,7 +4,7 @@
 
 ## 本地验收
 
-需要 Bash、Python 3.12、pip、启用 BuildKit 的 Docker，以及含提交 `ec93881b8f556b5124d97acbcb02df5dac65380e` 的 DiOS 仓库。在本目录设置 `DIOS_REPO` 指向该仓库。脚本从指定 Git 对象导出 `sdk/python`，构建 `dios-sdk` 0.1.23 wheel。Python 依赖见 [requirements.txt](requirements.txt)。
+需要 Bash、Python 3.12、pip、启用 BuildKit 的 Docker，以及含提交 `cc08e8cad108c07159425a26ba763c148525c04c` 的 DiOS 仓库。在本目录设置 `DIOS_REPO` 指向该仓库。脚本从指定 Git 对象导出 `sdk/python`，构建 `dios-sdk` 0.1.24 wheel。Python 依赖见 [requirements.txt](requirements.txt)。
 
 ```bash
 ./build.sh "$DIOS_REPO"
@@ -13,6 +13,9 @@ docker image inspect "$image" --format '{{.Id}} {{.Os}}/{{.Architecture}}'
 docker run --rm --network none --read-only --tmpfs /tmp \
   -v "$PWD/tests:/app/tests:ro" "$image" python -m unittest discover -s tests
 python3 tests/smoke.py "$image"
+docker run --rm --read-only --network none --tmpfs /tmp \
+  --tmpfs /opt/dios:uid=10001,gid=10001 --tmpfs /run/secrets:uid=10001,gid=10001 \
+  -v "$PWD/tests:/app/tests:ro" "$image" python tests/handoff.py
 ```
 
 默认从包索引安装锁定依赖。如果已为目标平台下载这批 wheel，可把 `WHEELHOUSE` 指向该目录，容器安装阶段将禁用包索引。生成 SDK wheel 的主机仍需可用的构建依赖。可通过 `PYTHON` 选择构建解释器，`IMAGE` 设置本地标签。
@@ -57,9 +60,23 @@ Compare the returned identifier with the requested identifier.
 
 支持任务控制台的 `{"goal":"Use tool-a to check sample-1.","sample":{"id":"sample-1"}}` 或简单的 `{"prompt":"Check sample-1."}`。两种输入互斥，遵守 SDK 的 16 KiB 输入上限。样例数据只作为用户内容。模型、凭据、工具及 Skill 不从任务中装配。
 
-1. 输出并刷新唯一的 `session`。启用工具时等待 Worker 确认会话，再启动 SDK 的 `dios_sdk.mcp` 子进程。子进程的 stdio 只传 MCP。
+1. 输出并刷新唯一的 `session`。若存在 `DIOS_TOOL_SOCKET`，等待 Worker 确认会话后调用 `describe`。未开启外部输入且配置工具时沿用 SDK 的 `dios_sdk.mcp` 子进程，子进程的 stdio 只传 MCP。
 2. 模型运行结束、证据核验完成后，依次输出 `output`、`usage` 和 `result`。后两帧沿用原 session ID。正常退出码为 0。`summary` 与答案一致，`evidence` 保存工具返回文本的 SHA-256。没有调用外部工具时仅保存输出摘要，可检查传输一致性，不能证明外部事实。
 3. 失败时输出 `error` 并非零退出。非法输入产生 `RESULT_FORMAT_INVALID`，证据不足产生 `EVIDENCE_INSUFFICIENT`。模型限流、模型超时和本轮超时分别报告 `PROVIDER_RATE_LIMITED`、`PROVIDER_TIMEOUT`、`PROCESS_DEADLINE_EXCEEDED`。其余未分类异常使用 `AGENT_EXECUTION_REJECTED`。已发生的模型用量在核验失败时仍会报告，无法确认完整用量时使用 `quality=invalid` 和空值对象。涉及副作用的 Profile 应关闭重放，设 `replay_safe=false` 和 `max_attempts=1`。消费方仍须检查退出状态、帧完整性、会话及证据。
+
+### 可选的外部输入
+
+受信的 DiOS Worker 可以在 E2AG Profile 的 `tool_channel` 配置 `"external_input": {"timeout_seconds": 3600}`。只有 Worker 的 `describe` 返回 `"external_input": "1.0"` 才启用扩展。镜像配置的 `tools` 可以为空。平台提供 `DIOS_RUN_ID`，每次执行单独生成 session ID。同一 Run 重新执行时沿用原始输入，镜像不从调用者接收历史、答案或操作者身份。
+
+[外部输入适配器](dual_agent/external_input.py) 使用 Pydantic AI 的外部工具和延迟调用。首次读取 `input.context` 返回 null 时正常处理原始输入。需要补充信息时，模型调用 `ask_user`，参数只有非空字符串 `question`。一个批次最多提一个问题。平台工具使用 SDK 通道提交，调用 ID 与实际提交键一起进入历史；求助没有外部工具键。保留历史和本次执行中，名称与参数相同的操作只允许提交一次。
+
+Worker 在 `describe` 声明 `input_observe: true` 时，对与问题同批的外部调用，镜像在等待 `advance` 响应期间约每 0.2 秒只读查询一次 `input.observe`。确认同一调用已派发后，镜像可关闭等待回执的连接，由 Worker 持续执行并保留回执。状态异常或调用 ID 不匹配会终止本次尝试，不重发工具请求。未声明此能力的旧 Worker 继续等待原 `advance`。每轮最多同时处理两个工具提交，限额覆盖提交、等待和状态查询。即使两次等待各占一个连接，另有两次并行查询，也能在 Worker 的八连接上限内为在途调用和控制请求保留余量。Worker 仍按原有并发上限派发，尚在排队或待审批的调用会延后提问。
+
+镜像在派发含问题的批次前检查完整的 `input.ask` 请求，最多 128 条消息、129 个调用，含换行的 UTF-8 帧不超过 65536 字节。外部工具已派发或取得成功回执后才可登记。Worker 成功登记后，镜像保留 session 和已产生的 usage，退出码为 0，**不发 result 或 error**。此时由 Worker 确认进程退出并进入等待状态。不能据此判定任务成功。
+
+获授权的答复到达后，新进程先读取 Worker 核验的快照。它检查 Run、原始提示、工具选择、调用 ID、提交键与回执完整性，按 ID 将工具返回或答复放回对应调用的位置。历史只经 SDK 传递。原问题和调用数组作为后续求助的前缀保留，内部模型对象不会写入平台协议。恢复的外部工具仍参与 `verify_required`，真人答复不作为工具证据。缺失、重复、未决、无权限或错误回执都不能触发工具重放。当前扩展仅处理文本形式的工具结果。
+
+[独立进程验收](tests/handoff.py) 在同一测试容器内启动合成 Worker 和模型端点，让两个实际 Task 进程分别执行提问与恢复。每行 JSON 记录调用顺序、模型实际看到的工具结果和进程帧。模型回复使用固定样例，不测试模型的推理准确率。
 
 ## Service 的一轮对话
 
