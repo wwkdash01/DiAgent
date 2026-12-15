@@ -1,6 +1,7 @@
 """Synthetic HTTP model providers, MCP and a Worker socket double for isolated smoke tests."""
 import asyncio
 import json
+import re
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -156,6 +157,10 @@ async def model(request):
     elif "tool-a" in tools and "sample-1: OK" not in messages and not receipt:
         call, args = "tool-a", {"query": "sample-1"}
     streaming = body.get("stream", False)
+    # Extract only from the final user input, even when history contains stale IDs.
+    marker = re.search(r"OBJ-[a-f0-9]{20}", str(body["messages"][-1]["content"]))
+    if marker:
+        receipt = marker.group()
     data = (openai if is_openai else anthropic)(body["model"], call, args, streaming, receipt or "sample-1.")
     if not streaming:
         return JSONResponse(data)

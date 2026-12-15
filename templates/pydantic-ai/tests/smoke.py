@@ -93,7 +93,7 @@ def smoke(image, root, stack):
                 print("missing channel", failure.stdout)
             client(host, "tools" if enabled else "empty")
             if not enabled:
-                for scenario in ("reject", "provider-error", "stop-now"):
+                for scenario in ("reject", "provider-error", "stop-now", "references"):
                     client(host, scenario)
             else:
                 second = host + "-next"
@@ -102,6 +102,7 @@ def smoke(image, root, stack):
                 for mode in ("expired", "denied", "unknown", "redirect", "ungranted", "cancel", "parallel"):
                     client(host, mode)
                 logs = subprocess.check_output(["docker", "logs", instance], stderr=subprocess.STDOUT, text=True)
+                assert "private-reference" not in logs
                 assert all(value not in logs for value in grants.values())
     records = json.loads(client("log"))
     assert not any(r.get("redirect_arrived") for r in records)

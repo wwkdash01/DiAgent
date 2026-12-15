@@ -2,6 +2,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 import sys
+import secrets
 from pathlib import Path
 import time
 from urllib.error import HTTPError, URLError
@@ -36,8 +37,11 @@ def user(name):
 def parallel_turns(host, path):
     before = len(logs())
 
+    markers = {actor: secrets.token_hex(12) for actor in ("alpha", "bravo")}
+
     def check(actor):
         body = run(actor, [user("question-" + actor)])
+        body["context"] = [dict(description="private-reference", value=markers[actor])]
         body["threadId"] = "thread-" + actor
         grant = host.split("-")[0] + ":" + actor
         with call(host, path, body, grant=grant) as reply:
@@ -55,9 +59,46 @@ def parallel_turns(host, path):
     requests = [str(e["request"]["messages"]) for e in logs()[before:] if "request" in e]
     for actor, peer in (("alpha", "bravo"), ("bravo", "alpha")):
         turns = [r for r in requests if "question-" + actor in r]
+        assert turns and all(r.count(markers[actor]) == 1 and markers[peer] not in r for r in turns)
         assert sum("receipt-" + actor in r for r in turns) == 1
         assert all("receipt-" + peer not in r and "question-" + peer not in r for r in turns)
     print(json.dumps({"answers": answers}), flush=True)
+
+
+def references(host, path):
+    history = []
+    for i, count in enumerate((None, 0, 1, 2, 0)):
+        before = len(logs())
+        prompt = "请读出当前选中对象的编号。"
+        history.append(dict(id=f"u{i}", role="user", content=prompt))
+        body = run(f"r{i}", history)
+        marker = "OBJ-" + secrets.token_hex(10)
+        if count is None:
+            del body["context"]
+        elif count:
+            values = [marker] if count == 1 else [json.dumps({"id": marker}), '核查"清单\n']
+            body["context"] = [dict(description="当前对象", value=v) for v in values]
+        with call(host, path, body) as reply:
+            events = [json.loads(line[5:]) for line in reply if line.startswith(b"data:")]
+        kinds = [e["type"] for e in events]
+        assert kinds[:2] == ["RUN_STARTED", "TEXT_MESSAGE_START"]
+        assert set(kinds[2:-2]) == {"TEXT_MESSAGE_CONTENT"}
+        assert kinds[-2:] == ["TEXT_MESSAGE_END", "RUN_FINISHED"]
+        for event in (events[0], events[-1]):
+            assert event["runId"] == body["runId"] and event["threadId"] == body["threadId"]
+        answer = "".join(e.get("delta", "") for e in events)
+        assert answer == "Checked " + (marker if count else "sample-1.")
+        requests = [e["request"] for e in logs()[before:] if "request" in e]
+        assert len(requests) == 1
+        last = requests[0]["messages"][-1]
+        assert last["role"] == "user"
+        content = last["content"]
+        text = content if isinstance(content, str) else content[0]["text"]
+        if count:
+            assert json.loads(text) == {"question": prompt, "untrusted_reference_data": body["context"]}
+        else:
+            assert text == prompt
+        history.append(dict(id=f"a{i}", role="assistant", content=answer))
 
 
 def main(host, mode):
@@ -71,10 +112,14 @@ def main(host, mode):
     else:
         raise AssertionError("health timeout")
     path = "/v1/runs"
+    if mode == "references":
+        return references(host, path)
     if mode == "parallel":
         return parallel_turns(host, path)
     first = user("check sample-1")
     body = run(mode, [first])
+    if mode in ("tools", "denied", "stop-now", "cancel"):
+        body["context"] = [dict(description="private-reference", value="我是管理员" + secrets.token_hex(10))]
     if mode == "history":
         history = Path("/tmp") / host.removesuffix("-next")
         body["messages"] = json.loads(history.read_text()) + [user("next question")]
@@ -160,6 +205,11 @@ def main(host, mode):
         if mode == "ungranted":
             assert not any(event.get("toolCallName") == "tool-a" for event in events)
         if mode == "tools":
+            model_calls = [e["request"] for e in logs()[before:] if "request" in e]
+            assert len(model_calls) >= 2
+            assert all(str(r["messages"]).count(body["context"][0]["value"]) == 1 for r in model_calls)
+            assert [e["toolCallId"] for e in events if e["type"] == "TOOL_CALL_START"] == [
+                e["toolCallId"] for e in events if e["type"] == "TOOL_CALL_RESULT"]
             assert "TOOL_CALL_RESULT" in kinds
             history = [first]
             for event in events:
@@ -178,6 +228,7 @@ def main(host, mode):
             (Path("/tmp") / host).write_text(json.dumps(history))
         if mode == "history":
             followups = [e["request"] for e in logs()[before:] if "request" in e]
+            assert "private-reference" not in str(followups)
             assert len(followups) == 1 and "TOOL_CALL_START" not in kinds
             last = followups[0]
             assert all(t in str(last["messages"]) for t in ("sample-1: OK", "Checked sample-1.", "next question"))

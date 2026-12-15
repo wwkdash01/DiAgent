@@ -53,6 +53,7 @@ async def run_task(socket):
 async def run_service(mode, grant):
     prompt = {"failed": "provider-error", "cancelled": "stop-now sample-1: OK"}.get(mode, "private-prompt")
     body = dict(threadId=EMAIL, runId=OPAQUE, messages=[dict(id="m", role="user", content=prompt)])
+    body["context"] = [dict(description="private-reference", value="private-object")]
     headers = {"authorization": "Bearer " + grant, "traceparent": PARENT,
                "tracestate": "test=private-state", "baggage": "test=private-baggage"}
     scope = dict(type="http", method="POST", path="/v1/runs", asgi={"spec_version": "2.3"},
