@@ -1,0 +1,94 @@
+sha256:aa33f0a9c65877beed1e6b8fcecb2cd2d28d6da182b1d21887003197ede0cd4d
+openai False {"session_id":"52678ead-d470-4519-808a-f5312908df11","type":"session"}
+{"text":"Checked sample-1.","type":"output"}
+{"kind":"acp_prompt","quality":"reported","sequence":1,"session_id":"52678ead-d470-4519-808a-f5312908df11","type":"usage","values":{"inputTokens":7,"outputTokens":3,"totalTokens":10}}
+{"result":{"evidence":["output:sha256:cd5da9dfd0cea21f939f3f0b70f4e1745e0b58d37117fec2b7bfc28ac602e051"],"summary":"Checked sample-1."},"session_id":"52678ead-d470-4519-808a-f5312908df11","type":"result"}
+
+rejected task {"session_id":"43c1ce2f-7620-42fb-87d1-ccb4fd71faa7","type":"session"}
+{"code":"RESULT_FORMAT_INVALID","type":"error"}
+
+rejected task {"session_id":"fdfef886-8250-498d-af29-df5a0e44b0ac","type":"session"}
+{"code":"RESULT_FORMAT_INVALID","type":"error"}
+
+openai-empty empty {"mode": "empty", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+openai-empty reject {"http": 400, "error": "invalid_request"}
+
+openai-empty provider-error {"mode": "provider-error", "events": ["RUN_STARTED", "RUN_ERROR"]}
+
+openai-empty stop-now {"mode": "stop-now", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT"]}
+
+openai-empty references 
+openai True {"session_id":"a9e0346c-1add-42c3-b4dd-4da828559962","type":"session"}
+{"text":"Checked sample-1.","type":"output"}
+{"kind":"acp_prompt","quality":"reported","sequence":1,"session_id":"a9e0346c-1add-42c3-b4dd-4da828559962","type":"usage","values":{"inputTokens":21,"outputTokens":9,"totalTokens":30}}
+{"result":{"evidence":["tool-a:sha256:9fe847b46bc5423db88111f6bc47dbc7a707d0f51b049292e519794eed8425a3"],"summary":"Checked sample-1."},"session_id":"a9e0346c-1add-42c3-b4dd-4da828559962","type":"result"}
+
+missing channel {"session_id":"a10c63ec-3f74-4485-8711-00dab04ffa03","type":"session"}
+{"code":"AGENT_EXECUTION_REJECTED","type":"error"}
+
+openai-tools tools {"mode": "tools", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+openai-tools-next history {"mode": "history", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+openai-tools expired {"mode": "expired", "events": ["RUN_STARTED", "RUN_ERROR"]}
+
+openai-tools denied {"mode": "denied", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "RUN_ERROR"]}
+
+openai-tools unknown {"mode": "unknown", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "RUN_ERROR"]}
+
+openai-tools redirect {"mode": "redirect", "events": ["RUN_STARTED", "RUN_ERROR"]}
+
+openai-tools ungranted {"mode": "ungranted", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+openai-tools cancel {"mode": "cancel", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END"]}
+
+openai-tools parallel {"answers": ["Checked receipt-alpha", "Checked receipt-bravo"]}
+
+anthropic False {"session_id":"322194c5-d2ce-497d-9d38-a9882726109c","type":"session"}
+{"text":"Checked sample-1.","type":"output"}
+{"kind":"acp_prompt","quality":"reported","sequence":1,"session_id":"322194c5-d2ce-497d-9d38-a9882726109c","type":"usage","values":{"inputTokens":7,"outputTokens":3,"totalTokens":10}}
+{"result":{"evidence":["output:sha256:cd5da9dfd0cea21f939f3f0b70f4e1745e0b58d37117fec2b7bfc28ac602e051"],"summary":"Checked sample-1."},"session_id":"322194c5-d2ce-497d-9d38-a9882726109c","type":"result"}
+
+rejected task {"session_id":"914e537b-b59d-44b6-aecf-a4eb035a961c","type":"session"}
+{"code":"RESULT_FORMAT_INVALID","type":"error"}
+
+rejected task {"session_id":"6d01e948-de0b-4396-bc27-b9b2a6c7d178","type":"session"}
+{"code":"RESULT_FORMAT_INVALID","type":"error"}
+
+anthropic-empty empty {"mode": "empty", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+anthropic-empty reject {"http": 400, "error": "invalid_request"}
+
+anthropic-empty provider-error {"mode": "provider-error", "events": ["RUN_STARTED", "RUN_ERROR"]}
+
+anthropic-empty stop-now {"mode": "stop-now", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT"]}
+
+anthropic-empty references 
+anthropic True {"session_id":"0f5212a8-bc4f-4099-bc16-2337d3d11a40","type":"session"}
+{"text":"Checked sample-1.","type":"output"}
+{"kind":"acp_prompt","quality":"reported","sequence":1,"session_id":"0f5212a8-bc4f-4099-bc16-2337d3d11a40","type":"usage","values":{"inputTokens":21,"outputTokens":9,"totalTokens":30}}
+{"result":{"evidence":["tool-a:sha256:9fe847b46bc5423db88111f6bc47dbc7a707d0f51b049292e519794eed8425a3"],"summary":"Checked sample-1."},"session_id":"0f5212a8-bc4f-4099-bc16-2337d3d11a40","type":"result"}
+
+missing channel {"session_id":"cd2e096e-3d6c-4daf-b68f-d9e879a8076b","type":"session"}
+{"code":"AGENT_EXECUTION_REJECTED","type":"error"}
+
+anthropic-tools tools {"mode": "tools", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+anthropic-tools-next history {"mode": "history", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+anthropic-tools expired {"mode": "expired", "events": ["RUN_STARTED", "RUN_ERROR"]}
+
+anthropic-tools denied {"mode": "denied", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "RUN_ERROR"]}
+
+anthropic-tools unknown {"mode": "unknown", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT", "RUN_ERROR"]}
+
+anthropic-tools redirect {"mode": "redirect", "events": ["RUN_STARTED", "RUN_ERROR"]}
+
+anthropic-tools ungranted {"mode": "ungranted", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED"]}
+
+anthropic-tools cancel {"mode": "cancel", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_END", "TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END"]}
+
+anthropic-tools parallel {"answers": ["Checked receipt-alpha", "Checked receipt-bravo"]}
+
+PASS
