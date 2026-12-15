@@ -42,7 +42,7 @@ python3 tests/smoke.py "$image"
 
 - OpenAI 模式调用 Chat Completions。Anthropic 模式使用 `"provider": "anthropic"`，模拟地址为 `http://mock:8080`，客户端补上 `/v1/messages`。生产网络、端点与凭据由部署方管理。
 - Task 启用 `"tools": ["tool-a"]` 时，平台须注入 `DIOS_TOOL_SOCKET` 并给会话授予对应工具。模型只能看到所选工具与通道目录的交集。工具列表仅限定允许范围，可不调用或只用部分工具。模板把实际调用的工具名和参数交回通道的 `verify_required` 校验。缺通道或实际调用未通过核验时失败。子任务命令不适用普通工具核验流程，配置中拒绝 `dios_task_submit`、`dios_task_get` 和 `dios_task_list`。
-- Service 的隔离测试在选择工具时还指定 `"tool_gateway": "http://mock:8080/mcp"`，只由平台装配受控网关。URL 字段本身无法证明网关已执行授权。平台须限制网络出口，禁止把网关指向未经授权的外部 MCP。**在逐轮身份、授权与撤权经过真实平台验证前，生产 Service 应保持工具为空，禁止对外直接开放此样例。**
+- Service 的隔离测试在选择工具时还指定 `"tool_gateway": "http://mock:8080/v1/service-tools/mcp"`，只由平台装配受控网关。URL 字段本身无法证明网关已执行授权。平台须限制网络出口，禁止把网关指向未经授权的外部 MCP。**在逐轮身份、授权与撤权经过真实平台验证前，生产 Service 应保持工具为空，禁止对外直接开放此样例。**
 - `"skills": ["check"]` 按目录名选择只读挂载的 `/opt/dios/skills/check/SKILL.md`。使用 UTF-8，单文件上限 64 KiB。初始提示只含名称与描述，模型通过 `load_skill` 按需读取正文。加载工具使用 Pydantic AI 的私有可见性，直接调用与回执均不发送给客户端，也不接受客户端在历史中提供该调用。模型仍会读到正文，请勿把秘密写入 Skill。模板不执行 Skill 脚本。空列表不注册加载工具。
 
 ```markdown
@@ -67,6 +67,7 @@ Compare the returned identifier with the requested identifier.
 
 ```json
 {
+  "protocolVersion": "1.0",
   "threadId": "thread",
   "runId": "first",
   "messages": [{"role": "user", "id": "question", "content": "Check sample-1."}],
@@ -76,6 +77,18 @@ Compare the returned identifier with the requested identifier.
   "forwardedProps": {}
 }
 ```
+
+### 逐轮工具授权
+
+平台完成应用身份核验后，给每一轮签发新的不透明授权。只有启用工具时，镜像才要求唯一的 `Authorization: Bearer` 请求头，值由 DiOS 使用 32 个随机字节生成并编码为 43 个 URL 安全字符。缺失、重复、格式非法均在开流前返回 HTTP 401。未启用工具时不检查该头，也不创建 MCP 客户端。禁止把应用令牌作为服务授权或把授权放进 JSON、提示词及 Skill 文件。
+
+[Service](dual_agent/service.py) 复用模型 Agent，按请求创建独立的 MCP 工具集和连接。授权仅在发送给只读配置指定的 `/v1/service-tools/mcp` 时附加，客户端不能选择网关。HTTP 客户端不读取环境代理，禁止重定向至其他地址或同源其他路径。部署时使用受控网络、TLS 和受信域名，仅允许平台调用镜像接口。
+
+平台通过只读配置中的 `tool_limit` 收紧 Service 工具目录上限，允许 1 至 64 的整数，默认 64。配置超过上限会拒绝启动，不会静默截断。Task 沿用 Worker 的 16 项限制。目录大小与每轮实际调用预算独立。正式部署应按角色和资源权限明确选择所需工具，不能把发现的工具全部授权。
+
+网关核验授权主体、有效期和当前权限，模型只能看到本轮 `tools/list` 与部署配置的交集。空目录允许文本回答。身份过期、调用被拒或响应状态未知时流以 `RUN_ERROR` 结束，模板不重放工具调用。断开当前请求会取消该轮工作，其他轮次继续使用各自连接。
+
+### 消息与终态
 
 请求最大 256 KiB。客户端每轮提交完整文本历史和新的 user 消息。按顺序配对 assistant 的 `toolCalls` 与 tool 的 `toolCallId`，所有工具结果返回后再提交 assistant 答案。历史仅提供上下文，不授予执行权限。不同实例可接收后续轮次，无需共享会话缓存。多模态、客户端工具、system/developer 指令和非空转发配置均不在此样例范围。
 

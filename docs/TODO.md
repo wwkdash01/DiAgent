@@ -6,6 +6,10 @@ v0.1 的交付目标是用 TypeScript + DSH 完整替代现有 DiAgent。一次�
 
 ## Pydantic AI 双入口样例
 
+- [x] 代码与 HLD 独立复核均无阻断项。同一镜像复测通过，307 目标 POST 到达 0 次，两名并发调用者的模型与前台只收到各自结果，三类错误详情及临时授权未进入 SSE。HLD 提出的平台目录上限问题已交给平台侧核对。
+
+- [x] Service 按轮装配平台工具授权，使用独立的 MCP 客户端和工具目录。Service 工具目录最多 64 项，Task 维持 16 项。Linux/arm64 容器单测 24 项通过，双 Provider 隔离烟测覆盖 23 项工具目录、同时调用、单轮取消、权限拒绝、调用后断路及 Task 回归。见[授权验收记录](../templates/pydantic-ai/evidence/README.md#service-逐轮授权)。
+
 - [x] 2026-12-15 [独立双入口样例](../templates/pydantic-ai/README.md)完成隔离验收。同一 linux/arm64 镜像运行 Task 与 Service，19 项单测通过，OpenAI 与 Anthropic 模拟端点的双入口烟测通过。现有 DSH 在容器原生文件系统全量回归 988 通过、0 失败、1 跳过。首次目录挂载下 79 项失败及复查命令见[实测记录](../templates/pydantic-ai/evidence/README.md)。
 - [x] 代码评审提出的时限、故障分类、失败时用量保留、SDK 同名 wheel、并发断开和子任务配置问题已复验。HLD 评审后将工具列表作为允许范围，只核验实际调用。Skill 加载使用私有可见性，拒绝客户端提供内部回执。Task 与 Service 复用模型和资源装配，执行与传输协议分离。
 - [ ] 真实 Worker 容器接入、E2AG 审批与核验、共享 Service 的逐轮身份和撤权、真实模型部署待目标平台验收。

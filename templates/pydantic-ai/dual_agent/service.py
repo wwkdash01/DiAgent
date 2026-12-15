@@ -1,8 +1,16 @@
 """Stateless text-only AG-UI turns. History is context, never a new tool grant."""
 import asyncio
 import json
+import re
 
-from ag_ui.core import RunAgentInput
+from ag_ui.core import EventType, RunAgentInput
+
+# Managed Service accepts text and tool events, not provider reasoning or SDK state.
+WIRE_EVENTS = {
+    EventType.RUN_STARTED, EventType.TEXT_MESSAGE_START, EventType.TEXT_MESSAGE_CONTENT,
+    EventType.TEXT_MESSAGE_END, EventType.TOOL_CALL_START, EventType.TOOL_CALL_ARGS,
+    EventType.TOOL_CALL_END, EventType.TOOL_CALL_RESULT,
+}
 
 
 def require(condition):
@@ -59,10 +67,10 @@ def read_request(raw: bytes) -> RunAgentInput:
     return request
 
 
-async def stream(adapter, *, timeout=120):
+async def stream(adapter, *, timeout=120, toolsets=()):
     from contextlib import aclosing
 
-    from ag_ui.core import EventType, RunErrorEvent
+    from ag_ui.core import RunErrorEvent
     from ag_ui.encoder import EventEncoder
     from pydantic_ai.usage import UsageLimits
 
@@ -71,7 +79,7 @@ async def stream(adapter, *, timeout=120):
     deadline = asyncio.get_running_loop().time() + timeout
     finished = None
     try:
-        async with aclosing(adapter.run_stream(usage_limits=limits)) as events:
+        async with aclosing(adapter.run_stream(usage_limits=limits, toolsets=toolsets)) as events:
             while True:
                 async with asyncio.timeout_at(deadline):
                     event = await anext(events)
@@ -80,7 +88,8 @@ async def stream(adapter, *, timeout=120):
                 if event.type == EventType.RUN_FINISHED:
                     finished = event
                     break
-                yield encoder.encode(event)
+                if event.type in WIRE_EVENTS:
+                    yield encoder.encode(event)
     except Exception:
         # SDK exceptions can contain provider payloads. Never copy them into SSE.
         finished = None
@@ -94,16 +103,22 @@ def app():
     from starlette.responses import JSONResponse, StreamingResponse
     from starlette.routing import Route
 
-    from .runtime import configuration, make_agent
+    from .runtime import configuration, make_agent, selected_tools, service_transport
 
-    config, key = configuration()
-    agent = make_agent(config, key, config.service_gateway())
+    config, key = configuration(service=True)
+    gateway = config.service_gateway()
+    agent = make_agent(config, key)
 
     async def health(request):
         return JSONResponse({"status": "ok"})
 
     async def runs(request):
         deadline = asyncio.get_running_loop().time() + 120
+        toolsets = []
+        if gateway:
+            headers = request.headers.getlist("authorization")
+            if len(headers) != 1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", headers[0]):
+                return JSONResponse({"error": "invalid_grant"}, status_code=401)
         raw = bytearray()
         try:
             async with asyncio.timeout_at(deadline):
@@ -112,6 +127,8 @@ def app():
                     raw.extend(chunk)
             data = read_request(bytes(raw))
             adapter = AGUIAdapter(agent, data, accept="text/event-stream")
+            if gateway:
+                toolsets.append(selected_tools(config, service_transport(gateway, headers[0])))
         except TimeoutError:
             return JSONResponse({"error": "request_timeout"}, status_code=408)
         except (ValueError, KeyError, TypeError, RecursionError):
@@ -121,7 +138,7 @@ def app():
             with trace.get_tracer(__name__).start_as_current_span("agent.service") as span:
                 span.set_attribute("agent.run_id", data.run_id)
                 remaining = deadline - asyncio.get_running_loop().time()
-                async for chunk in stream(adapter, timeout=remaining):
+                async for chunk in stream(adapter, timeout=remaining, toolsets=toolsets):
                     yield chunk
 
         return StreamingResponse(turn(), media_type="text/event-stream",

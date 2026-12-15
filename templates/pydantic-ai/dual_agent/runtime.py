@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 
 class Config(BaseModel):
@@ -12,13 +12,20 @@ class Config(BaseModel):
     model: str = Field(min_length=1, max_length=128)
     base_url: HttpUrl
     tool_gateway: HttpUrl | None = None
-    tools: list[Annotated[str, Field(pattern=r"^[\w.-]{1,64}$")]] = Field(default_factory=list, max_length=16)
+    tool_limit: int = Field(default=64, strict=True, ge=1, le=64)
+    tools: list[Annotated[str, Field(pattern=r"^[\w.-]{1,64}$")]] = Field(default_factory=list, max_length=64)
     skills: list[Annotated[str, Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=64)]] = Field(default_factory=list, max_length=16)
+
+    @model_validator(mode="after")
+    def validate_catalog(self):
+        if len(self.tools) > self.tool_limit:
+            raise ValueError("tool catalog exceeds the deployment limit")
+        return self
 
     def service_gateway(self) -> str | None:
         if not self.tools:
             return None
-        if self.tool_gateway is None:
+        if self.tool_gateway is None or self.tool_gateway.path != "/v1/service-tools/mcp":
             raise ValueError("service tools require a managed gateway")
         return str(self.tool_gateway)
 
@@ -71,17 +78,45 @@ def skills(root: Path, selected: list[str]):
     return "\n".join(f"{k}: {v}" for k, v in descriptions.items()), load_skill
 
 
-def configuration():
+def configuration(*, service=False):
     config = Config.model_validate_json(Path("/opt/dios/agent.json").read_bytes())
+    if not service and len(config.tools) > 16:
+        raise ValueError("Worker tool channel supports at most 16 tools")
     key = Path("/run/secrets/model_key").read_text().strip()
     if not key:
         raise ValueError("missing model credential")
     return config, key
 
 
+def service_transport(gateway: str, authorization: str):
+    """Attach the opaque grant only to requests for this exact platform route."""
+    import httpx2
+    from fastmcp.client.transports import StreamableHttpTransport
+
+    endpoint = httpx2.URL(gateway)
+
+    async def authorize(request):
+        if request.url != endpoint:
+            raise ValueError("unexpected gateway destination")
+        request.headers["Authorization"] = authorization
+
+    def client(**options):
+        # MCP can follow same-origin redirects independently of the HTTP client.
+        return httpx2.AsyncClient(timeout=options.get("timeout", 30), trust_env=False,
+                                  follow_redirects=False, event_hooks={"request": [authorize]})
+
+    return StreamableHttpTransport(gateway, httpx_client_factory=client)
+
+
+def selected_tools(config: Config, transport):
+    from pydantic_ai.mcp import MCPToolset
+
+    mcp = MCPToolset(transport, tool_error_behavior="error", prefer_tasks=False)
+    return mcp.filtered(lambda ctx, tool: tool.name in config.tools)
+
+
 def make_agent(config: Config, key: str, transport=None):
     from pydantic_ai import Agent, Tool
-    from pydantic_ai.mcp import MCPToolset
 
     options = dict(base_url=str(config.base_url), api_key=key)
     if config.provider == "openai":
@@ -92,12 +127,8 @@ def make_agent(config: Config, key: str, transport=None):
         from pydantic_ai.models.anthropic import AnthropicModel
         from pydantic_ai.providers.anthropic import AnthropicProvider
         model = AnthropicModel(config.model, provider=AnthropicProvider(**options))
-    toolsets = []
-    if config.tools:
-        if transport is None:
-            raise ValueError("tool channel required")
-        mcp = MCPToolset(transport, tool_error_behavior="error", prefer_tasks=False)
-        toolsets.append(mcp.filtered(lambda ctx, tool: tool.name in config.tools))
+    # Task owns a process-scoped transport. Service supplies its tools only to run_stream.
+    toolsets = [selected_tools(config, transport)] if transport is not None else []
     instructions = "Answer the user's request using only available tools."
     catalog, load = skills(Path("/opt/dios/skills"), config.skills)
     if catalog:

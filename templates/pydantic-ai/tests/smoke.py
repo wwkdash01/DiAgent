@@ -37,13 +37,17 @@ def smoke(image, root, stack):
         stack.callback(docker, "rm", "-f", container, check=False)
         return container
 
-    fixture = start("mock", ["--user", "0", "-v", f"{tests}:/tests:ro", "-v", f"{group}:/shared",
+    scenarios = ("tools", "history", "expired", "denied", "unknown", "redirect", "ungranted", "cancel", "peer", "alpha", "bravo")
+    grants = {f"{provider}:{mode}": secrets.token_urlsafe(32)
+              for provider in ("openai", "anthropic") for mode in scenarios}
+    (root / "grants.json").write_text(json.dumps(grants))
+    fixture = start("mock", ["--user", "0", "-v", f"{root}/grants.json:/tmp/grants.json:ro", "-v", f"{tests}:/tests:ro", "-v", f"{group}:/shared",
                              "-e", f"FIXTURE_SOCKET={socket}", "-e", f"FIXTURE_KEY={key}"],
                     ["python", "/tests/fixture.py"])
 
     def client(*args):
         data = docker("exec", fixture, "python", "/tests/client.py", *args).stdout
-        assert key not in data
+        assert key not in data and all(value not in data for value in grants.values())
         print(*args, data, flush=True)
         return data
 
@@ -69,9 +73,11 @@ def smoke(image, root, stack):
             assert frames[2]["values"]["totalTokens"] == (30 if enabled else 10)
             if enabled:
                 file = root / f"{provider}-service.json"
-                file.write_text(json.dumps(config | {"tool_gateway": "http://mock:8080/mcp"}))
+                catalog = ["tool-a"] + [f"sample-{n}" for n in range(22)]
+                file.write_text(json.dumps(config | {"tool_gateway": "http://mock:8080/v1/service-tools/mcp",
+                                                    "tools": catalog, "tool_limit": 23}))
             host = provider + ("-tools" if enabled else "-empty")
-            start(host, [*entry[len(base):], "-v", f"{file}:/opt/dios/agent.json:ro"], [*script, "service"])
+            instance = start(host, [*entry[len(base):], "-v", f"{file}:/opt/dios/agent.json:ro"], [*script, "service"])
             if not enabled:
                 for invalid in (dict(prompt="hello", model="override"), dict(prompt="hello", apiKey="override")):
                     failure = docker(*task, "-e", "DIOS_WORK_INPUT=" + json.dumps(invalid), image_id, *script, "task", check=False)
@@ -93,9 +99,22 @@ def smoke(image, root, stack):
                 second = host + "-next"
                 start(second, [*entry[len(base):], "-v", f"{file}:/opt/dios/agent.json:ro"], [*script, "service"])
                 client(second, "history")
+                for mode in ("expired", "denied", "unknown", "redirect", "ungranted", "cancel", "parallel"):
+                    client(host, mode)
+                logs = subprocess.check_output(["docker", "logs", instance], stderr=subprocess.STDOUT, text=True)
+                assert all(value not in logs for value in grants.values())
     records = json.loads(client("log"))
+    assert not any(r.get("redirect_arrived") for r in records)
+    assert "gateway-private-detail" not in str(records)
     methods = [r["method"] for r in records if "method" in r]
-    assert methods == ["ready", "describe", "request", "advance", "verify_required", "tools/call"] * 2
+    assert methods == ["ready", "describe", "request", "advance", "verify_required"] * 2
+    for turn in grants:
+        rpc = [e["rpc"] for e in records if e.get("turn") == turn]
+        mode = turn.split(":")[1]
+        assert rpc[0] in ("server/discover", "initialize")
+        assert rpc.count("tools/call") == int(mode in ("tools", "denied", "unknown", "cancel", "peer", "alpha", "bravo"))
+        if mode not in ("expired", "redirect"):
+            assert rpc.count("initialize") == 1 and rpc.count("tools/list") == 1
     assert sum(bool(r.get("disconnected")) for r in records) == 2
     for path in ("/v1/messages", "/v1/chat/completions"):
         requests = [r["request"] for r in records if r.get("path") == path]
@@ -104,6 +123,9 @@ def smoke(image, root, stack):
             assert calls and all(r["model"] == "demo" and "unselected" not in str(r) for r in calls)
             assert not calls[0].get("tools")
             controlled = [r for r in calls if r.get("tools")]
+            if stream:
+                names = {tool.get("function", tool)["name"] for tool in controlled[0]["tools"]}
+                assert names == set(catalog) | {"load_skill"}
             assert "Skill marker" not in str(controlled[0])
             assert any("Skill marker" in str(r) and "sample-1: OK" in str(r) for r in controlled)
     print("PASS")

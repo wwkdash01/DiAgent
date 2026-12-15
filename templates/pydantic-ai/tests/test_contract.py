@@ -97,7 +97,9 @@ class InternalGateway(unittest.TestCase):
         cfg = dict(provider="openai", model="demo", base_url="http://mock/v1", tools=["tool-a"])
         with self.assertRaises(ValueError):
             Config(**cfg).service_gateway()
-        address = "http://gateway:8080/mcp"
+        with self.assertRaises(ValueError):
+            Config(**cfg, tool_gateway="http://gateway:8080/other").service_gateway()
+        address = "http://gateway:8080/v1/service-tools/mcp"
         self.assertEqual(Config(**cfg, tool_gateway=address).service_gateway(), address)
 
     def test_unsupported_child_commands_are_refused(self):
