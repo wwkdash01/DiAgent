@@ -18,7 +18,7 @@ openai-empty provider-error {"mode": "provider-error", "events": ["RUN_STARTED",
 
 openai-empty stop-now {"mode": "stop-now", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT"]}
 
-openai-empty references 
+openai-empty references
 openai True {"session_id":"a9e0346c-1add-42c3-b4dd-4da828559962","type":"session"}
 {"text":"Checked sample-1.","type":"output"}
 {"kind":"acp_prompt","quality":"reported","sequence":1,"session_id":"a9e0346c-1add-42c3-b4dd-4da828559962","type":"usage","values":{"inputTokens":21,"outputTokens":9,"totalTokens":30}}
@@ -64,7 +64,7 @@ anthropic-empty provider-error {"mode": "provider-error", "events": ["RUN_STARTE
 
 anthropic-empty stop-now {"mode": "stop-now", "events": ["RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT"]}
 
-anthropic-empty references 
+anthropic-empty references
 anthropic True {"session_id":"0f5212a8-bc4f-4099-bc16-2337d3d11a40","type":"session"}
 {"text":"Checked sample-1.","type":"output"}
 {"kind":"acp_prompt","quality":"reported","sequence":1,"session_id":"0f5212a8-bc4f-4099-bc16-2337d3d11a40","type":"usage","values":{"inputTokens":21,"outputTokens":9,"totalTokens":30}}
