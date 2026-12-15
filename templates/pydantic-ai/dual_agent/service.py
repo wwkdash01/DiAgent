@@ -28,7 +28,12 @@ def read_request(raw: bytes) -> RunAgentInput:
     require(isinstance(body, dict) and set(body) <= {
         "threadId", "runId", "protocolVersion", "messages", "tools", "context", "state", "forwardedProps"
     })
-    for field, empty in (("tools", []), ("context", []), ("state", {}), ("forwardedProps", {})):
+    context = body.get("context", [])
+    require(isinstance(context, list))
+    for item in context:
+        require(isinstance(item, dict) and set(item) == {"description", "value"}
+                and all(isinstance(v, str) for v in item.values()))
+    for field, empty in (("tools", []), ("state", {}), ("forwardedProps", {})):
         require(body.get(field) in (None, empty))
     require(body.get("protocolVersion", "1.0") in ("1.0", "1.0.0"))
     request = RunAgentInput.model_validate(body)
@@ -66,6 +71,21 @@ def read_request(raw: bytes) -> RunAgentInput:
                 expected = "assistant" if role == "user" else "user"
     require(request.messages and request.messages[-1].role == "user")
     return request
+
+
+def model_input(request: RunAgentInput) -> RunAgentInput:
+    """Keep references on the last user message, outside replayable history."""
+    if not request.context:
+        return request
+    last = request.messages[-1]
+    content = json.dumps({
+        "question": last.content,
+        "untrusted_reference_data": [
+            {"description": item.description, "value": item.value} for item in request.context
+        ],
+    }, ensure_ascii=False)
+    messages = [*request.messages[:-1], last.model_copy(update={"content": content})]
+    return request.model_copy(update={"messages": messages, "context": []})
 
 
 async def stream(adapter, *, timeout=120, toolsets=(), record=None):
@@ -138,7 +158,7 @@ def app():
                     require(len(raw) + len(chunk) <= 262144)
                     raw.extend(chunk)
             data = read_request(bytes(raw))
-            adapter = AGUIAdapter(agent, data, accept="text/event-stream")
+            adapter = AGUIAdapter(agent, model_input(data), accept="text/event-stream")
             if gateway:
                 toolsets.append(selected_tools(config, service_transport(gateway, headers[0])))
         except TimeoutError:

@@ -260,3 +260,7 @@ v0.1 的交付目标是用 TypeScript + DSH 完整替代现有 DiAgent。一次�
 - [ ] 历史全量本地验收的未解项：既有 `tests/dsh-task.test.mjs:431` 综合用例触及 120 秒上限。此前 `npm.cmd run test:task` 为 **371 项，363 通过、7 跳过、1 取消**，`npm.cmd test` 为 **521 项，501 通过、19 跳过、1 取消**，均 0 失败但退出码 1；不能记为全绿。该用例直接运行 task/main，不经过控制平面；原因尚未定位，未改测试时限。
 
 - [ ] 操作者验收真实 Linux Docker 与 Windows Docker Desktop：构建 control/task-base，验证单文件 volume-subpath、原生 AF_UNIX socket 和断网任务推理、Windows profile bind/命名卷、MCP 网络、资源限制、上传字节、SSE 两种视图、下载、取消 stop/rm、暂停/恢复及重启回收。CI 在独立 control 镜像内运行控制平面测试并检查 Docker CLI，task 镜像运行 SDK Trace 回归；发布 task/service/control 三张镜像后记录 digest。本文本地检查不替代这些实测。
+
+## W8.1 当轮上下文
+
+- [ ] 双协议、隔离、工具、停止和 Task 回归。

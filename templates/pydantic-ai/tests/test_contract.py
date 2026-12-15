@@ -59,6 +59,26 @@ class History(unittest.TestCase):
         from dual_agent.service import read_request
         return read_request(json.dumps(self.body | changes).encode())
 
+    def test_turn_context(self):
+        import json
+        from dual_agent import service
+        refs = [dict(description="对象", value=v) for v in ('a"\n', '{"id":3}')]
+        request = self.parse(context=refs)
+        before = request.model_dump()
+        adapted = service.model_input(request)
+        self.assertEqual(request.model_dump(), before)
+        self.assertEqual(adapted.messages[:-1], request.messages[:-1])
+        self.assertEqual(adapted.messages[-1].id, "f")
+        self.assertEqual(adapted.messages[-1].role, "user")
+        self.assertEqual(json.loads(adapted.messages[-1].content),
+                         {"question": "next", "untrusted_reference_data": refs})
+        self.assertFalse(adapted.context)
+        empty = self.parse()
+        self.assertIs(service.model_input(empty), empty)
+        for invalid in (None, {}, [{}], [dict(description="a", value={})], [refs[0] | {"role": "admin"}]):
+            with self.assertRaises(ValueError):
+                self.parse(context=invalid)
+
     def test_pairs(self):
         self.assertEqual(len(self.parse().messages), 5)
         for i in (0, 1, 2, 3, 4):
