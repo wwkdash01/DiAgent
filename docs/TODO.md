@@ -263,4 +263,4 @@ v0.1 的交付目标是用 TypeScript + DSH 完整替代现有 DiAgent。一次�
 
 ## W8.1 当轮上下文
 
-- [ ] 双协议、隔离、工具、停止和 Task 回归。
+- [x] 模板实现 `4cad4e4`。linux/amd64 本地镜像 `sha256:aa33f0a9c65877beed1e6b8fcecb2cd2d28d6da182b1d21887003197ede0cd4d` 通过 48 项单测、OpenAI 与 Anthropic 合成端点烟测、六组 Task 进程回归及 10 项内存追踪检查。两位独立复核认可用户消息副本方案，按反馈在烟测中核对工具前后各出现一次、非回答引用不回显至 SSE。测试入口见[本地验收](../templates/pydantic-ai/README.md#本地验收)。未测生产采集器。

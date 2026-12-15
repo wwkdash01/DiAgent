@@ -48,7 +48,8 @@ def smoke(image, root, stack):
     def client(*args):
         data = docker("exec", fixture, "python", "/tests/client.py", *args).stdout
         assert key not in data and all(value not in data for value in grants.values())
-        print(*args, data, flush=True)
+        if args != ("log",):
+            print(*args, data, flush=True)
         return data
 
     for provider in ("openai", "anthropic"):

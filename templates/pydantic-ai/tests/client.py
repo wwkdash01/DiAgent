@@ -46,6 +46,7 @@ def parallel_turns(host, path):
         grant = host.split("-")[0] + ":" + actor
         with call(host, path, body, grant=grant) as reply:
             events = [json.loads(line[5:]) for line in reply if line.startswith(b"data:")]
+        assert markers[actor] not in str(events) and "private-reference" not in str(events)
         assert all(value not in str(events) for value in GRANTS.values())
         assert events[-1]["type"] == "RUN_FINISHED" and events[-1]["runId"] == actor
         receipts = [e["content"] for e in events if e["type"] == "TOOL_CALL_RESULT"]
@@ -178,9 +179,11 @@ def main(host, mode):
     assert "gateway-private-detail" not in "".join(wire)
     assert "REASONING_ENCRYPTED_VALUE" not in str(events)
     assert "load_skill" not in str(events) and "Skill marker" not in str(events)
+    for ref in body["context"]:
+        assert ref["value"] not in str(events) and ref["description"] not in str(events)
     assert "Skill marker" not in str(body)
     kinds = [event["type"] for event in events]
-    print(json.dumps(dict(body=body, sse="".join(wire))), flush=True)
+    print(json.dumps(dict(mode=mode, events=kinds)), flush=True)
     assert kinds[0] == "RUN_STARTED" and events[0]["runId"] == mode
     if mode == "cancel":
         assert "RUN_FINISHED" not in kinds
@@ -207,6 +210,8 @@ def main(host, mode):
         if mode == "tools":
             model_calls = [e["request"] for e in logs()[before:] if "request" in e]
             assert len(model_calls) >= 2
+            assert "sample-1: OK" not in str(model_calls[0]["messages"])
+            assert "sample-1: OK" in str(model_calls[-1]["messages"])
             assert all(str(r["messages"]).count(body["context"][0]["value"]) == 1 for r in model_calls)
             assert [e["toolCallId"] for e in events if e["type"] == "TOOL_CALL_START"] == [
                 e["toolCallId"] for e in events if e["type"] == "TOOL_CALL_RESULT"]
