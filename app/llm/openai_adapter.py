@@ -2,7 +2,7 @@
 
 from typing import List, Dict, Any, AsyncGenerator, Optional
 from langchain_core.language_models import BaseChatModel
-from langchain_openai import ChatOpenAI
+from .response_guard import chat_client
 
 from .base import BaseLLMAdapter
 
@@ -30,7 +30,7 @@ class OpenAIAdapter(BaseLLMAdapter):
                 init_kwargs["openai_api_key"] = self.api_key
             if self.base_url:
                 init_kwargs["openai_api_base"] = self.base_url
-            self._client = ChatOpenAI(**init_kwargs)
+            self._client = chat_client(**init_kwargs)
             # 供 LangChain/deepagents 推断 provider 使用（Pydantic 禁止任意 setattr，用 object.__setattr__）
             object.__setattr__(self._client, "model_provider", "openai")
         return self._client

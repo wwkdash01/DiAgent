@@ -4,7 +4,7 @@
 
 from typing import List, Dict, Any, AsyncGenerator, Optional
 from langchain_core.language_models import BaseChatModel
-from langchain_openai import ChatOpenAI
+from .response_guard import chat_client
 
 from .base import BaseLLMAdapter
 
@@ -30,7 +30,7 @@ class VLLMAdapter(BaseLLMAdapter):
     @property
     def client(self) -> BaseChatModel:
         if self._client is None:
-            self._client = ChatOpenAI(
+            self._client = chat_client(
                 model=self.model_name,
                 openai_api_base=self.base_url,
                 openai_api_key=self.api_key,

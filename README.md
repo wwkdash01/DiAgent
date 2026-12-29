@@ -130,6 +130,18 @@ docker-compose up
 | `models.<id>.display_name` | string | 否 | 显示名称 |
 | `models.<id>.context_length` | number | 否 | 上下文长度 |
 
+### OpenAI 与 vLLM 的异步模型响应
+
+Task 和聊天使用 Chat Completions 时，每次模型调用只接受一个候选。
+请求可省略 `n`，显式值须为整数 1。候选索引可省略，显式值须为整数 0。
+文本以非空内容和 `stop` 结束。工具步骤以 `tool_calls` 结束，按各工具
+序号拼接参数，参数须为合法 JSON 对象。工具步骤完成不代表整轮完成。
+
+流使用 UTF-8 的 SSE 数据事件，终止后须有独立的 `data: [DONE]` 及正常 EOF。
+仅显式协商 `stream_options.include_usage=true` 时，允许在两者之间有一次
+空候选用量事件。此前的片段仅可作部分展示。拒答、截断、重复键、尾后数据等
+会中止该次尝试，客户端不会自动重试。这些约束不适用于 Ollama 原生接口。
+
 ### task 配置
 
 定义要执行的任务。
