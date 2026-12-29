@@ -59,7 +59,7 @@ async def receive_event(event: CloudEvent):
 
     try:
         result = await agent_service.chat(request)
-        content = result.choices[0].message.content if result.choices else ""
+        content = result.checked().choices[0].message.content
         logger.info(f"事件处理完成: event_id={event.id}, response_len={len(content)}")
         return {
             "status": "processed",

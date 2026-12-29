@@ -26,6 +26,7 @@ class ExtendedChatRequest(BaseModel):
     继承标准OpenAI字段，并添加个性化扩展字段
     """
     # === 标准OpenAI字段 ===
+    n: int = Field(1, strict=True, ge=1, le=1)
     model: str = Field(..., description="模型名称，如 ollama:qwen2.5:14b")
     messages: List[ChatMessage] = Field(..., description="消息列表")
     temperature: Optional[float] = Field(0.7, ge=0, le=2)

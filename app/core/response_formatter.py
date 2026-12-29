@@ -37,7 +37,7 @@ def _json_safe(obj: Any) -> Any:
 from ..schemas.openai_types import (
     ChatCompletionResponse,
     ChatCompletionChunk,
-    ChatMessage,
+    AssistantText,
     Choice,
     ChunkChoice,
     DeltaMessage,
@@ -156,7 +156,7 @@ class ResponseFormatter:
             choices=[
                 Choice(
                     index=0,
-                    message=ChatMessage(
+                    message=AssistantText(
                         role="assistant",
                         content=content
                     ),
