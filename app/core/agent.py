@@ -1,5 +1,6 @@
 """Agent核心服务"""
 
+from contextlib import aclosing
 from pathlib import Path
 from typing import AsyncGenerator, Optional, List, Dict, Any, Union
 from dataclasses import dataclass
@@ -9,11 +10,12 @@ from loguru import logger
 from deepagents import create_deep_agent
 from deepagents.backends import FilesystemBackend
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, ToolMessage
 
 from ..schemas.extended_request import ExtendedChatRequest
 from ..schemas.openai_types import ChatCompletionResponse, ChatMessage
 from ..llm import get_llm, BaseLLMAdapter
+from ..llm.response_guard import CheckedClient, require
 from ..mcp.client import MCPClientManager, get_mcp_client
 from ..mcp.tool_registry import ToolRegistry
 from ..middleware.custom_middlewares import get_logging_middlewares
@@ -84,6 +86,33 @@ class AgentContext:
     tools: List[Any]
     user_context: Dict[str, Any]
     custom_fields: Dict[str, Any]
+
+
+def service_llm(processed):
+    llm = get_llm(processed.model, temperature=processed.temperature)
+    require(isinstance(getattr(llm.client, "http_async_client", None), CheckedClient))
+    return llm
+
+
+def final_text(result, inputs):
+    messages = result.get("messages", []) if result else []
+    require(len(messages) > len(inputs))
+    pending = set()
+    for step in messages[len(inputs):-1]:
+        if isinstance(step, AIMessage):
+            require(not pending and not step.invalid_tool_calls)
+            pending = {call["id"] for call in step.tool_calls}
+            require(all(pending) and len(pending) == len(step.tool_calls))
+        elif isinstance(step, ToolMessage):
+            require(step.tool_call_id in pending)
+            pending.remove(step.tool_call_id)
+    require(not pending)
+    last = messages[-1]
+    require(type(last) is AIMessage and not last.tool_calls and not last.invalid_tool_calls)
+    require(not any(last is m or last.id and last.id == m.id for m in inputs))
+    require(last.response_metadata.get("finish_reason") == "stop")
+    require(isinstance(last.content, str) and last.content.strip())
+    return last.content
 
 
 class AgentService:
@@ -167,7 +196,7 @@ class AgentService:
             聊天响应
         """
         # 获取LLM
-        llm = get_llm(processed.model, temperature=processed.temperature)
+        llm = service_llm(processed)
 
         # deepagents 模式下，system prompt 通过 system_prompt 字段传入；
         # 输入 messages 中不再保留 system，避免 ECNU 侧出现多 system。
@@ -204,11 +233,8 @@ class AgentService:
                 config=config
             )
             
-            # 提取最终响应
-            final_message = result.get("messages", [])[-1] if result.get("messages") else None
-            content = final_message.content if final_message else ""
+            content = final_text(result, lc_messages)
         else:
-            # 无工具，直接调用LLM
             content = await llm.invoke(
                 [msg.model_dump(exclude_none=True) for msg in messages]
             )
@@ -226,7 +252,7 @@ class AgentService:
         
         策略：
         - 工具调用轮次：缓冲内容，作为 reasoning 一次性发送（非流式）
-        - 最终回答轮次：真正的 token-by-token 流式输出
+        - 带工具时只发送根运行确认的最终文本，无工具时逐片发送
         
         Args:
             processed: 预处理后的请求
@@ -241,7 +267,7 @@ class AgentService:
         import uuid
         
         # 获取LLM
-        llm = get_llm(processed.model, temperature=processed.temperature)
+        llm = service_llm(processed)
 
         # deepagents 模式下，system prompt 通过 system_prompt 字段传入；
         # 输入 messages 中不再保留 system，避免 ECNU 侧出现多 system。
@@ -250,11 +276,9 @@ class AgentService:
         
         # 最终回答收集
         collected_content = []
-        role_sent = False
         
         # 当前轮次状态
         current_round_buffer = []  # 当前轮次的内容缓冲
-        current_round_has_tools = False  # 当前轮次是否有工具调用
         tool_start_times = {}  # 记录工具开始时间
         
         if tools:
@@ -281,18 +305,29 @@ class AgentService:
             agent = create_deep_agent(**agent_kwargs)
             
             # 使用astream_events获取流式输出
-            current_mode = None
-            pending_chunks = []
+            root = answer = None
             
             recursion_limit = self._resolve_recursion_limit(processed)
             config = {"recursion_limit": recursion_limit}
-            try:
-                async for event in agent.astream_events(
+            async with aclosing(agent.astream_events(
                     {"messages": lc_messages},
                     version="v2",
                     config=config
-                ):
+            )) as events:
+                async for event in events:
                     kind = event.get("event")
+                    require(answer is None)
+                    if root is None:
+                        require(kind == "on_chain_start" and event["parent_ids"] == [])
+                        root = event["run_id"]
+                        require(root)
+                    elif event["parent_ids"] == []:
+                        require(event["run_id"] == root and kind in {"on_chain_stream", "on_chain_end"})
+                        if kind == "on_chain_end":
+                            require(not tool_start_times)
+                            answer = final_text(event["data"]["output"], lc_messages)
+                    else:
+                        require(event["parent_ids"][0] == root)
                     # 打印 event metadata，便于调试流式输出与过滤逻辑（仅工具/模型结束等关键事件）
                     if kind in ("on_tool_start", "on_tool_end", "on_tool_error", "on_chat_model_end"):
                         _meta = {
@@ -305,46 +340,11 @@ class AgentService:
                         }
                         logger.info(f"[stream_event] {_meta}")
 
-                    if kind == "on_chat_model_stream":
-                        chunk = event.get("data", {}).get("chunk")
-                        if chunk:
-                            content = getattr(chunk, "content", None)
-                            tool_calls = getattr(chunk, "tool_calls", None)
-                            tool_call_chunks = getattr(chunk, "tool_call_chunks", None)
-                            if tool_calls or tool_call_chunks:
-                                if current_mode != "reasoning":
-                                    current_mode = "reasoning"
-                                    logger.info("🔄 检测到工具调用，切换到推理模式")
-                            if content:
-                                if current_mode == "reasoning":
-                                    current_round_buffer.append(content)
-                                elif current_mode == "answering":
-                                    collected_content.append(content)
-                                    yield formatter._format_content_chunk(content)
-                                else:
-                                    pending_chunks.append(content)
-                    
-                    elif kind == "on_chat_model_end":
-                        output = event.get("data", {}).get("output")
-                        if output:
-                            has_tool_calls = bool(getattr(output, "tool_calls", None))
-                            if has_tool_calls:
-                                current_mode = "reasoning"
-                                if pending_chunks:
-                                    current_round_buffer.extend(pending_chunks)
-                                    pending_chunks = []
-                            else:
-                                if current_mode != "answering":
-                                    current_mode = "answering"
-                                    if not role_sent:
-                                        yield formatter._format_role_chunk()
-                                        role_sent = True
-                                    if pending_chunks:
-                                        for c in pending_chunks:
-                                            collected_content.append(c)
-                                            yield formatter._format_content_chunk(c)
-                                        pending_chunks = []
-                    
+                    if kind == "on_chat_model_end":
+                        step = event["data"].get("output")
+                        if getattr(step, "tool_calls", None) and step.content:
+                            current_round_buffer.append(step.content)
+
                     elif kind == "on_tool_start":
                         tool_name = event.get("name", "unknown")
                         run_id = event.get("run_id", str(uuid.uuid4()))
@@ -376,13 +376,12 @@ class AgentService:
                             result=result_str,
                             duration_ms=duration_ms
                         )
-                        current_mode = None
                         current_round_buffer = []
-                        pending_chunks = []
                     
                     elif kind == "on_tool_error":
                         tool_name = event.get("name", "unknown")
                         run_id = event.get("run_id", "")
+                        tool_start_times.pop(run_id, None)
                         error = str(event.get("data", {}).get("error", "Unknown error"))
                         logger.error(f"✗  [工具] 调用失败: {tool_name} - {error}")
                         yield formatter.format_tool_call_error(
@@ -390,21 +389,19 @@ class AgentService:
                             tool_name=tool_name,
                             error=error
                         )
-                        current_mode = None
                         current_round_buffer = []
-                        pending_chunks = []
-            finally:
-                pass
-                
-        else:
-            # 无工具，直接流式调用LLM（全程真流式）
+            require(answer is not None)
             yield formatter._format_role_chunk()
-            role_sent = True
+            yield formatter._format_content_chunk(answer)
+
+        else:
+            yield formatter._format_role_chunk()
             
             msg_dicts = [msg.model_dump(exclude_none=True) for msg in messages]
             async for chunk in llm.stream(msg_dicts):
                 collected_content.append(chunk)
                 yield formatter._format_content_chunk(chunk)
+            require("".join(collected_content).strip())
         
         # 发送结束标记
         yield formatter._format_finish_chunk()

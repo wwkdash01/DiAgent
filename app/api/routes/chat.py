@@ -5,7 +5,8 @@ from fastapi.responses import StreamingResponse
 from loguru import logger
 
 from ...schemas.extended_request import ExtendedChatRequest
-from ...schemas.openai_types import ChatMessage
+from ...schemas.openai_types import ChatMessage, ChatCompletionChunk
+from ...llm.response_guard import require, strict_json
 from ...core.agent import get_agent_service
 from ...session.store import get_session_store
 
@@ -18,6 +19,10 @@ async def chat_completions(request: ExtendedChatRequest, http: Request):
 
     支持 session_id 维护多轮对话上下文。
     """
+    try:
+        strict_json(await http.body())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid JSON or duplicate key") from exc
     session_id = request.session_id
 
     messages = list(request.messages)
@@ -40,39 +45,47 @@ async def chat_completions(request: ExtendedChatRequest, http: Request):
         logger.error(f"chat 失败: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+    async def save(text):
+        require(text.strip())
+        user = next((m for m in reversed(request.messages) if m.role == "user"), None)
+        if session_id and user:
+            pair = [user, ChatMessage(role="assistant", content=text)]
+            await store.append_messages(session_id, pair, binding=binding)
+
     if request.stream:
         async def _stream_and_save():
             collected: list[str] = []
+            stop = None
+            done = "data: [DONE]\n\n"
             async for chunk in result:
-                if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
-                    import json as _json
-                    try:
-                        payload = _json.loads(chunk[len("data: "):])
-                        delta_content = (
-                            payload.get("choices", [{}])[0]
-                            .get("delta", {})
-                            .get("content")
-                        )
-                        if delta_content:
-                            collected.append(delta_content)
-                    except (_json.JSONDecodeError, IndexError, KeyError):
-                        pass
+                if stop:
+                    require(chunk == done)
+                    async for _ in result:
+                        raise ValueError("Data after DONE")
+                    await save("".join(collected))
+                    yield stop
+                    yield done
+                    return
+                require(chunk.endswith("\n\n") and "\r" not in chunk)
+                event, _, data = chunk[:-2].partition("data: ")
+                require("\n" not in data)
+                payload = strict_json(data)
+                if event:
+                    kinds = {
+                        "event: tool_call\n": {"tool_call_start", "tool_call_end", "tool_call_error"},
+                        "event: reasoning\n": {"reasoning", "reasoning_start", "reasoning_end"},
+                        "event: status\n": {"status"},
+                    }
+                    require("choices" not in payload and payload["type"] in kinds.get(event, ()))
+                else:
+                    choice = ChatCompletionChunk.model_validate(payload).choices[0]
+                    require(choice.delta.tool_calls is None)
+                    collected.append(choice.delta.content or "")
+                    if choice.finish_reason:
+                        stop = chunk
+                        continue
                 yield chunk
-
-            if session_id:
-                user_msg = next(
-                    (m for m in reversed(request.messages) if m.role == "user"),
-                    None,
-                )
-                save_msgs: list[ChatMessage] = []
-                if user_msg:
-                    save_msgs.append(user_msg)
-                if collected:
-                    save_msgs.append(
-                        ChatMessage(role="assistant", content="".join(collected))
-                    )
-                if save_msgs:
-                    await store.append_messages(session_id, save_msgs, binding=binding)
+            raise ValueError("Missing stop or DONE")
 
         return StreamingResponse(
             _stream_and_save(),
@@ -82,22 +95,6 @@ async def chat_completions(request: ExtendedChatRequest, http: Request):
                 "X-Accel-Buffering": "no",
             },
         )
-    else:
-        if session_id:
-            user_msg = next(
-                (m for m in reversed(request.messages) if m.role == "user"),
-                None,
-            )
-            save_msgs: list[ChatMessage] = []
-            if user_msg:
-                save_msgs.append(user_msg)
-            assistant_content = (
-                result.choices[0].message.content if result.choices else ""
-            )
-            if assistant_content:
-                save_msgs.append(
-                    ChatMessage(role="assistant", content=assistant_content)
-                )
-            if save_msgs:
-                await store.append_messages(session_id, save_msgs, binding=binding)
-        return result
+    result = result.checked()
+    await save(result.choices[0].message.content)
+    return result

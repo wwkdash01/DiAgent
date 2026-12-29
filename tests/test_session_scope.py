@@ -27,13 +27,14 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         async def chunks():
             self.started.set()
             await self.finish.wait()
-            yield 'data: {"choices":[{"delta":{"content":"stream"}}]}\n\n'
+            yield 'data: {"model":"test","choices":[{"delta":{"content":"stream"}}]}\n\n'
+            yield 'data: {"model":"test","choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
             yield 'data: [DONE]\n\n'
 
         if request.stream:
             return chunks()
         msg = ChatMessage(role="assistant", content=",".join(m.content for m in request.messages))
-        return ChatCompletionResponse(model="test", choices=[Choice(message=msg)])
+        return ChatCompletionResponse(model="test", choices=[Choice(message=msg.model_dump(), finish_reason="stop")])
 
     async def send(self, client, text, stream=False, sid="id"):
         body = dict(model="test", session_id=sid, messages=[dict(role="user", content=text)], stream=stream)

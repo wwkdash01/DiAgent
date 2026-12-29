@@ -50,42 +50,54 @@ class Usage(BaseModel):
     total_tokens: int = 0
 
 
-class Choice(BaseModel):
+class AssistantText(ChatMessage, extra="forbid"):
+    role: Literal["assistant"]
+    content: str = Field(pattern=r"\S")
+    tool_calls: None = None
+    tool_call_id: None = None
+
+
+class Choice(BaseModel, extra="forbid"):
     """响应选项"""
-    index: int = 0
-    message: ChatMessage
-    finish_reason: Optional[str] = "stop"
+    index: int = Field(0, strict=True, ge=0, le=0)
+    message: AssistantText
+    finish_reason: Literal["stop"]
 
 
-class ChatCompletionResponse(BaseModel):
+class ChatCompletionResponse(BaseModel, extra="forbid"):
     """标准OpenAI Chat Completion响应"""
     id: str = Field(default_factory=lambda: f"chatcmpl-{uuid.uuid4().hex[:12]}")
     object: Literal["chat.completion"] = "chat.completion"
     created: int = Field(default_factory=lambda: int(time.time()))
     model: str
-    choices: List[Choice]
+    choices: List[Choice] = Field(min_length=1, max_length=1)
     usage: Optional[Usage] = None
 
 
-class DeltaMessage(BaseModel):
+    def checked(self):
+        # A nested choice may have been copied without validation.
+        return ChatCompletionResponse.model_validate(self.model_dump())
+
+
+class DeltaMessage(BaseModel, extra="forbid"):
     """流式响应的增量消息"""
-    role: Optional[str] = None
+    role: Optional[Literal["assistant"]] = None
     content: Optional[str] = None
     reasoning_content: Optional[str] = None  # 推理内容（工具调用前的思考）
     tool_calls: Optional[List[Dict[str, Any]]] = None
 
 
-class ChunkChoice(BaseModel):
+class ChunkChoice(BaseModel, extra="forbid"):
     """流式响应选项"""
-    index: int = 0
+    index: int = Field(0, strict=True, ge=0, le=0)
     delta: DeltaMessage
-    finish_reason: Optional[str] = None
+    finish_reason: Optional[Literal["stop"]] = None
 
 
-class ChatCompletionChunk(BaseModel):
+class ChatCompletionChunk(BaseModel, extra="forbid"):
     """流式响应块"""
     id: str = Field(default_factory=lambda: f"chatcmpl-{uuid.uuid4().hex[:12]}")
     object: Literal["chat.completion.chunk"] = "chat.completion.chunk"
     created: int = Field(default_factory=lambda: int(time.time()))
     model: str
-    choices: List[ChunkChoice]
+    choices: List[ChunkChoice] = Field(min_length=1, max_length=1)
