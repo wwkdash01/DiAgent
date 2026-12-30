@@ -117,3 +117,20 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "capabilities"):
                 check_installed(config, managed=True)
             self.assertEqual(version.call_count, 1)
+
+    def test_unselected_modules_are_lazy(self):
+        code = """
+import sys
+import app.llm, app.mcp
+assert not {'app.llm.base', 'app.llm.factory', 'app.mcp.client', 'app.mcp.tool_registry'} & sys.modules.keys()
+"""
+        subprocess.run([sys.executable, "-BS", "-c", code], check=True)
+
+    def test_deepagents_wrong_release(self):
+        from unittest.mock import patch
+        from app.entry_capabilities import check_installed
+        config = install_spec("deepagents", "task", "0.7.58", True)
+        with patch("app.entry_capabilities.version", return_value="0.7.56") as version:
+            with self.assertRaisesRegex(ValueError, "deepagents version"):
+                check_installed(config, managed=True)
+            version.assert_called_once_with("deepagents")
