@@ -19,7 +19,7 @@ RUN --mount=type=bind,source=requirements,target=/pins \
     case "$FRAMEWORK" in \
       legacy) apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates && \
         rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir -r requirements.txt --index-url https://mirrors.aliyun.com/pypi/simple/ ;; \
-      pydantic-ai) test "$(uname -m)" = x86_64 && \
+      pydantic-ai|deepagents) test "$(uname -m)" = x86_64 && \
         python -m pip --isolated install --no-index --no-cache-dir --find-links=/pins/wheels \
           --only-binary=:all: --require-hashes -r "/pins/$FRAMEWORK.txt" && python -m pip check ;; \
       *) echo "Unsupported FRAMEWORK: $FRAMEWORK" >&2; exit 2 ;; \

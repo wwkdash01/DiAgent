@@ -65,6 +65,24 @@ docker run --rm --network none --entrypoint python -e PYTHONPATH=/app:/tests -e 
 Slim 镜像仅验证装配，运行预检请覆盖默认启动命令。旧 Task 和 HTTP 命令仍仅支持 DeepAgents。
 发布前核对版本、镜像摘要与词表等运行资源。回退时停止新选择，排空后恢复匹配的镜像与声明。
 
+### DeepAgents 离线镜像
+
+显式选择 `deepagents` 可在同一平台构建原生手动 Task 和 HTTP 入口。两个框架只共用
+`requirements/common.txt` 内的基础版本和哈希，各自文件锁定剩余依赖。当前 DeepAgents 为
+0.7.58，不安装 Pydantic AI。离线构建同样不装 Git 和 curl，依赖系统工具的旧任务仍使用 legacy。
+
+```sh
+python -m pip download --only-binary=:all: --require-hashes -r requirements/deepagents.txt -d requirements/wheels
+for target in task service; do
+  docker build --platform linux/amd64 --network none --build-arg FRAMEWORK=deepagents -f "docker/agent-$target/Dockerfile" -t "deep-$target" .
+  docker run --rm --network none --entrypoint python -e PYTHONPATH=/app:/tests -e DIAGENT_TEST_FRAMEWORK=deepagents -v "$PWD/tests:/tests:ro" "deep-$target" -m unittest test_entry_capabilities test_deepagents_install
+done
+```
+
+更换依赖时分别在干净环境下载并检查 wheel 来源、许可、版本和摘要，复核两种镜像的
+`pip check`、声明版本及导入。升级前留存基镜像和应用镜像摘要。任一缺包或版本不匹配时停止
+发布并恢复该入口的旧镜像和配套声明，不回退到另一框架。离线导入验证不覆盖首次模型调用。
+
 ## 快速开始
 
 ### 1. 准备配置文件
