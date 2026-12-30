@@ -9,14 +9,18 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# 系统工具：git / curl 供 Agent 在容器内操作 Git 平台（clone/push + REST API）
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-# 安装依赖
+# The legacy image still includes git/curl. A selected framework installs only local wheels.
+ARG FRAMEWORK=legacy
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt --index-url https://mirrors.aliyun.com/pypi/simple/
+RUN --mount=type=bind,source=requirements,target=/pins \
+    case "$FRAMEWORK" in \
+      legacy) apt-get update && apt-get install -y --no-install-recommends git curl ca-certificates && \
+        rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir -r requirements.txt --index-url https://mirrors.aliyun.com/pypi/simple/ ;; \
+      pydantic-ai) test "$(uname -m)" = x86_64 && \
+        python -m pip --isolated install --no-index --no-cache-dir --find-links=/pins/wheels \
+          --only-binary=:all: --require-hashes -r "/pins/$FRAMEWORK.txt" && python -m pip check ;; \
+      *) echo "Unsupported FRAMEWORK: $FRAMEWORK" >&2; exit 2 ;; \
+    esac
 
 # 应用代码与配置
 COPY app ./app

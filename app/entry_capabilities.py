@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from importlib import import_module
 from importlib.metadata import version
 
 BASELINE = {"isolated-context", "confirmed-cancellation", "tool-interception"}
@@ -62,6 +63,19 @@ def select(deployment, *, managed=False):
                 for key, spec in entries.items()}[entry]
     except (KeyError, AttributeError, TypeError) as error:
         raise ValueError("Invalid deployment or entry") from error
+
+
+def check_installed(deployment, *, managed=False):
+    """Check the selected runtime before launching its adapter, without running a task."""
+    declaration = select(deployment, managed=managed)
+    package, module = {
+        "pydantic-ai": ("pydantic-ai-slim", "pydantic_ai.models.openai"),
+        "deepagents": ("deepagents", "deepagents"),
+    }[deployment["framework"]]
+    if version(package) != declaration["adapter"]["harness_version"]:
+        raise ValueError(f"Installed {package} version does not match deployment")
+    import_module(module)
+    return declaration
 
 
 def _unique(pairs):

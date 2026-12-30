@@ -16,8 +16,6 @@ from .config_schema import (
     load_task_config,
     load_unified_config,
 )
-from .runner import TaskRunner, run_task
-from .triggers import run_once, run_scheduled, run_interval
 
 __all__ = [
     "TaskConfig",
@@ -31,3 +29,13 @@ __all__ = [
     "run_scheduled",
     "run_interval",
 ]
+
+
+def __getattr__(name):
+    if name in ("TaskRunner", "run_task"):
+        from . import runner
+        return getattr(runner, name)
+    if name in ("run_once", "run_scheduled", "run_interval"):
+        from . import triggers
+        return getattr(triggers, name)
+    raise AttributeError(name)

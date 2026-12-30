@@ -88,3 +88,32 @@ class EntryTests(unittest.TestCase):
                     self.assertTrue(process.stderr.rstrip().endswith(expected), process.stderr)
                 else:
                     self.assertEqual(process.returncode, 0, process.stderr)
+
+
+def install_spec(framework, selected, release, managed):
+    transport = "service-http-v1" if selected == "service" else "task-files"
+    capabilities = ["isolated-context", "confirmed-cancellation", "tool-interception"] if managed else []
+    item = entry(transport, capabilities, harness=framework, harness_version=release)
+    return dict(deployment(selected, **{selected: item}), framework=framework)
+
+
+class InstallTests(unittest.TestCase):
+    def test_absent_runtime_is_not_replaced(self):
+        for framework in ("pydantic-ai", "deepagents"):
+            config = install_spec(framework, "task", "1", False)
+            code = "from app.entry_capabilities import check_installed; check_installed(%r)" % config
+            proc = subprocess.run([sys.executable, "-BS", "-c", code], text=True, capture_output=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("PackageNotFoundError", proc.stderr)
+
+    def test_reject_before_import(self):
+        from unittest.mock import patch
+        from app.entry_capabilities import check_installed
+        config = install_spec("pydantic-ai", "service", "2.84", False)
+        with patch("app.entry_capabilities.version", return_value="2.84.0") as version:
+            with self.assertRaisesRegex(ValueError, "version"):
+                check_installed(config)
+            version.assert_called_once_with("pydantic-ai-slim")
+            with self.assertRaisesRegex(ValueError, "capabilities"):
+                check_installed(config, managed=True)
+            self.assertEqual(version.call_count, 1)
