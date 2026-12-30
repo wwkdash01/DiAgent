@@ -1,0 +1,11 @@
+-r common.txt
+genai-prices==0.4.0 \
+    --hash=sha256:5acb8af3e2af554222f24b4f5a9a9ec2ee80b4b1200ef4a9a16e4cdd3e6c6b41
+griffelib==2.4.1 \
+    --hash=sha256:76bc562f936ad1ce198d2cf6d0731bd5c92a7d934b69ef828ef22ee0ffdb62ce
+logfire-api==6.2.0 \
+    --hash=sha256:d3dda93e1a41c21912f54a65a27a80a2f13dcc4e222fd7c6e42b2bf4d3c490e3
+pydantic-ai-slim[openai]==2.84.0 \
+    --hash=sha256:5e5b06f30effe07c188737d3b11086a74d6a5b4c2c180a8392d0d6ba78c5cc93
+pydantic-graph==2.84.0 \
+    --hash=sha256:ed98271d58b0c881f45f18ce1981dc9f086db7a511cd18dccb1a0415f06f4e2d

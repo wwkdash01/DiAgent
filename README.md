@@ -46,6 +46,25 @@ Task 可声明 `task-files` 或 `jsonl-v1`，无需 HTTP。选择文本 Service 
 现有手动命令仅实现 DeepAgents 文件任务和文本服务，要求 `requires` 为空。
 所选实现缺失或不匹配时启动失败。未设置变量时保留旧手动用法，不能用于受管降级。
 
+### 选择单框架依赖
+
+默认 `FRAMEWORK=legacy` 沿用在线安装和 git、curl。显式 `pydantic-ai` 为 Python 3.12
+Linux amd64 安装 Slim 2.84.0 和 OpenAI 客户端，不拉取 DeepAgents、平台 SDK 或工具。
+在隔离构建目录中用已审核的 PyPI wheel 准备以下镜像。基础镜像须已缓存，两个入口共用依赖。
+构建时只读挂载 `requirements/`，离线强制校验所有依赖的 SHA-256，缺包或平台不符即失败。
+
+```sh
+python -m pip download --only-binary=:all: --require-hashes -r requirements/pydantic-ai.txt -d requirements/wheels
+docker build --platform linux/amd64 --network none --build-arg FRAMEWORK=pydantic-ai -f docker/agent-task/Dockerfile -t slim-task .
+docker build --platform linux/amd64 --network none --build-arg FRAMEWORK=pydantic-ai -f docker/agent-service/Dockerfile -t slim-service .
+docker run --rm --network none --entrypoint python -e PYTHONPATH=/app:/tests -e DIAGENT_TEST_FRAMEWORK=pydantic-ai -v "$PWD/tests:/tests:ro" slim-task -m unittest test_entry_capabilities test_slim_install
+```
+
+在对应环境中调用 `app.entry_capabilities.check_installed(deployment, managed=False)`，
+先校验入口声明，再校验已装版本和实际导入。受管预检必须传 `managed=True`。
+Slim 镜像仅验证装配，运行预检请覆盖默认启动命令。旧 Task 和 HTTP 命令仍仅支持 DeepAgents。
+发布前核对版本、镜像摘要与词表等运行资源。回退时停止新选择，排空后恢复匹配的镜像与声明。
+
 ## 快速开始
 
 ### 1. 准备配置文件
